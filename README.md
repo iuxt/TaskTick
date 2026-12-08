@@ -86,11 +86,11 @@ Grab the latest `.dmg` from [Releases](https://github.com/iuxt/TaskTick/releases
 
 | File | Architecture |
 |------|-------------|
-| `TaskTick-3-arm64.dmg` | Apple Silicon (M1/M2/M3/M4) |
-| `TaskTick-3-x86_64.dmg` | Intel Mac |
+| `TaskTick-<version>-arm64.dmg` | Apple Silicon (M1/M2/M3/M4) |
+| `TaskTick-<version>-x86_64.dmg` | Intel Mac |
 
-Starting with `3`, release tags use integers (`3`, `4`, `5`, …), without a `v`
-prefix or decimal points. The filenames above use release `3` as an example.
+New release tags and DMG filenames use the `major.minor.patch` version in
+[`VERSION`](VERSION). Previous releases remain available under their original tags.
 
 When a release is marked **Signed & Notarized**, drag TaskTick to Applications
 and open it normally. Ad-hoc releases built without an Apple Developer
@@ -105,10 +105,10 @@ xattr -cr /Applications/TaskTick.app
 ```bash
 git clone https://github.com/iuxt/TaskTick.git
 cd TaskTick
-./build.sh
+./scripts/build.py --install-macos
 ```
 
-The script quits TaskTick, builds a Release app for this Mac, installs it to `/Applications/TaskTick.app`, removes temporary files, and launches the app. Xcode or Xcode Command Line Tools is required. It requests an administrator password if the installation directory is not writable.
+The script builds a Release app for this Mac, quits the running TaskTick instance, installs the new app to `/Applications/TaskTick.app`, and launches it. Xcode or Xcode Command Line Tools is required. It requests an administrator password if the installation directory is not writable.
 
 ## Website development
 

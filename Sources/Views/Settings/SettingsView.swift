@@ -585,7 +585,7 @@ struct SettingsView: View {
             Section(L10n.tr("settings.about.section")) {
                 LabeledContent(
                     L10n.tr("settings.about.version"),
-                    value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+                    value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? AppVersion.current
                 )
                 LabeledContent(L10n.tr("settings.about.build"), value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
 

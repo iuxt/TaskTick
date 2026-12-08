@@ -16,10 +16,24 @@ Open the local URL printed by Hugo. To build the same production output as CI:
 
 ```sh
 hugo --source website --gc --minify --panicOnWarning
-python3 scripts/check-website.py
+./scripts/build.py --check-website
 ```
 
 Generated output in `website/public/` is ignored by Git.
+
+To build the website container from the repository root, use Docker with Buildx.
+It tags the image with the version from `VERSION`.
+
+```sh
+bash scripts/build.py
+bash scripts/build.py --push
+```
+
+The default build loads one native-architecture image into Docker. The push
+variant publishes both Linux architectures to
+`registry.cn-hangzhou.aliyuncs.com/iuxt/tasktick`. Use `--platform` to select
+platforms, `--image-prefix` to override the image repository, or `--no-check`
+to skip the version consistency check.
 
 ## Edit
 
@@ -38,8 +52,10 @@ mounted from `docs/icon.png` and `docs/guide/`, preserving `/guide/` URLs.
 
 In repository **Settings → Pages**, use **GitHub Actions** as the source.
 `.github/workflows/pages.yml` builds and deploys when website sources, the
-guide, icon, or workflow change on `main`. It can also be run manually from
-Actions. Pull requests build and check the site without publishing.
+guide, icon, workflow, or `VERSION` changes on `main`. Pull requests build
+and check the site without publishing.
+
+You can also run the workflow manually from GitHub Actions.
 
 The workflow checks the downloaded Hugo archive against the release checksum.
 No additional secrets are required: deployment uses GitHub's `GITHUB_TOKEN`
@@ -47,7 +63,7 @@ and OIDC with Pages-specific job permissions. Website-only changes do not
 create a new macOS application release.
 
 If changing the deployment URL, update `baseURL` in `website/hugo.toml` and
-the `BASE` constant in `scripts/check-website.py` together. The production
+the `SITE_BASE` constant in `scripts/build.py` together. The production
 build checks all generated local links, assets, and section anchors.
 
 Reference: [Hugo's GitHub Pages deployment guide](https://gohugo.io/host-and-deploy/deploy-to-github-pages/).

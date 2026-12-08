@@ -4,20 +4,14 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - 'website/**'
-      - 'scripts/check-website.py'
-      - 'docs/**'
-      - 'README*.md'
-      - '.gitignore'
-      - '.github/workflows/pages.yml'
-      - '.github/workflows/release-on-push.yml'
+    paths: [VERSION]
+  workflow_dispatch:
 
-# The release script creates a tag and uploads assets with `gh`.
+# The release job creates a tag and uploads assets with `gh`.
 permissions:
   contents: write
 
-# Run every push in order so two commits cannot choose the same next version.
+# Serialize releases so retries for the same VERSION cannot race.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -60,39 +54,8 @@ jobs:
             exit 1
           fi
 
-      - name: Choose next integer version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Honor an explicit release tag on this commit.
-          while IFS= read -r tag; do
-            if [[ "$tag" =~ ^[1-9][0-9]*$ ]]; then
-              version="$tag"
-              echo "version=$version" >> "$GITHUB_OUTPUT"
-              echo "Publishing $version"
-              exit 0
-            fi
-          done < <(git tag --points-at HEAD --list '[0-9]*' --sort=-version:refname)
-
-          latest_version=""
-          while IFS= read -r tag; do
-            if [[ "$tag" =~ ^[1-9][0-9]*$ ]]; then
-              latest_version="$tag"
-              break
-            fi
-          done < <(git tag --list '[0-9]*' --sort=-version:refname)
-
-          # Start integer releases at 3, then increment by one. Historical
-          # v-prefixed semantic versions do not participate in this sequence.
-          version="3"
-          if [[ -n "$latest_version" ]] && (( latest_version >= 3 )); then
-            version="$((latest_version + 1))"
-          fi
-
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Publishing $version"
+      - name: Check project version
+        run: ./scripts/version.py check
 
       - name: Select signing mode
         shell: bash
@@ -137,17 +100,41 @@ jobs:
           : "${identity:?Imported certificate does not contain a Developer ID Application identity}"
           echo "DEVELOPER_ID_APPLICATION=$identity" >> "$GITHUB_ENV"
 
-      - name: Build DMGs and publish GitHub Release
+      - name: Build DMGs
         env:
-          GH_TOKEN: ${{ github.token }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
-          args=("${{ steps.version.outputs.version }}" --yes)
+          args=(--macos-release)
           if [[ "$TASKTICK_SIGNING_MODE" == "adhoc" ]]; then
             args+=(--ad-hoc)
           fi
-          ./scripts/release.sh "${args[@]}"
+          ./scripts/build.py "${args[@]}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(./scripts/version.py get)"
+          tag_ref="refs/tags/$version"
+          assets=(".release/TaskTick-$version-arm64.dmg" ".release/TaskTick-$version-x86_64.dmg")
+          if git show-ref --verify --quiet "$tag_ref"; then
+            if [[ "$(git rev-list -n 1 "$tag_ref")" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::Tag $version points to another commit. Bump VERSION before publishing."
+              exit 1
+            fi
+          else
+            git tag -a "$version" -m "Release $version"
+          fi
+          git push origin "$tag_ref"
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$version" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$version" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "TaskTick $version" --generate-notes
+          fi

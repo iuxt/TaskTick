@@ -228,7 +228,7 @@ struct TaskTickApp: App {
             Button(L10n.tr("command.about")) {
                 NSApp.orderFrontStandardAboutPanel(options: [
                     .applicationName: L10n.tr("app.name"),
-                    .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
+                    .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? AppVersion.current,
                 ])
             }
         }

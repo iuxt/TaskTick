@@ -5,7 +5,7 @@
   <h1>{{ $c.hero.title }}<br><span>{{ $c.hero.accent }}</span></h1>
   <p class="hero-description">{{ $c.hero.description }}</p>
   <div class="hero-actions"><a class="button" href="{{ site.Params.download }}">{{ partial "icon.html" "download" }}{{ $c.hero.download }}</a><a class="text-link" href="#how-it-works">{{ $c.hero.explore }} {{ partial "icon.html" "arrow" }}</a></div>
-  <p class="hero-note">{{ $c.hero.note }}</p>
+  <p class="hero-note">{{ $c.hero.note }} · v{{ hugo.Data.project.version }}</p>
   <div class="product-stage">
     <div class="stage-note">{{ partial "icon.html" "clock" }}<span>{{ $c.demo.note }}</span><span class="note-line"></span></div>
     <div class="app-window" role="img" aria-label="{{ $c.demo.alt }}">

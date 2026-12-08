@@ -1,0 +1,11 @@
+**
+!VERSION
+!website/
+!website/**
+website/public/
+website/resources/
+website/.hugo_build.lock
+!docs/
+!docs/guide/
+!docs/guide/**
+!docs/icon.png

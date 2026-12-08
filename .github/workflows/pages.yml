@@ -4,15 +4,21 @@ on:
   push:
     branches: [main]
     paths:
+      - 'VERSION'
+      - 'scripts/version.py'
+      - 'Sources/TaskTickCore/AppVersion.swift'
       - 'website/**'
-      - 'scripts/check-website.py'
+      - 'scripts/build.py'
       - 'docs/guide/**'
       - 'docs/icon.png'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
+      - 'VERSION'
+      - 'scripts/version.py'
+      - 'Sources/TaskTickCore/AppVersion.swift'
       - 'website/**'
-      - 'scripts/check-website.py'
+      - 'scripts/build.py'
       - 'docs/guide/**'
       - 'docs/icon.png'
       - '.github/workflows/pages.yml'
@@ -35,6 +41,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Check project version
+        run: ./scripts/version.py check
       - name: Install Hugo
         run: |
           set -euo pipefail
@@ -50,7 +58,7 @@ jobs:
       - name: Build website
         run: hugo --source website --gc --minify --panicOnWarning
       - name: Check generated website
-        run: python3 scripts/check-website.py
+        run: ./scripts/build.py --check-website
       - name: Upload GitHub Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3

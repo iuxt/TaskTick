@@ -86,10 +86,10 @@ brew upgrade --cask task-tick
 
 | 文件 | 架构 |
 |------|------|
-| `TaskTick-3-arm64.dmg` | Apple Silicon (M1/M2/M3/M4) |
-| `TaskTick-3-x86_64.dmg` | Intel Mac |
+| `TaskTick-<version>-arm64.dmg` | Apple Silicon (M1/M2/M3/M4) |
+| `TaskTick-<version>-x86_64.dmg` | Intel Mac |
 
-从 `3` 开始，发布标签依次使用整数（`3`、`4`、`5`……），不带 `v` 前缀或小数点。上表以版本 `3` 的文件名为例。
+新发布的标签和 DMG 文件名都使用 [`VERSION`](VERSION) 中的 `major.minor.patch` 版本号。以前的版本仍可通过原标签下载。
 
 标记为 **Signed & Notarized** 的 Release 使用 Developer ID 签名并经过 Apple 公证，
 拖入“应用程序”后可直接打开。没有 Apple Developer 证书的 ad-hoc 版本首次打开时可能需要
@@ -104,10 +104,10 @@ xattr -cr /Applications/TaskTick.app
 ```bash
 git clone https://github.com/iuxt/TaskTick.git
 cd TaskTick
-./build.sh
+./scripts/build.py --install-macos
 ```
 
-脚本会先退出正在运行的 TaskTick，构建本机架构的 Release 版本，安装到 `/Applications/TaskTick.app`，清理临时文件并自动启动。首次构建需要安装 Xcode 或 Xcode Command Line Tools；安装目录不可写时会请求管理员密码。
+脚本会构建本机架构的 Release 版本，退出正在运行的 TaskTick，安装到 `/Applications/TaskTick.app`，清理临时文件并自动启动。首次构建需要安装 Xcode 或 Xcode Command Line Tools；安装目录不可写时会请求管理员密码。
 
 ## 官网开发
 
