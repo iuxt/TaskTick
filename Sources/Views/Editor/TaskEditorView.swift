@@ -1061,6 +1061,8 @@ struct TaskEditorView: View {
         let target = task ?? ScheduledTask()
         if task == nil { target.id = newTaskID }
         let wasBackgroundService = target.isBackgroundService
+        let wasManualOnly = target.isManualOnly
+        let oldName = target.name
 
         target.name = name.trimmingCharacters(in: .whitespaces)
         target.shell = shell
@@ -1110,11 +1112,14 @@ struct TaskEditorView: View {
             modelContext.insert(target)
         }
 
-        for log in target.executionLogs {
-            do {
-                try TaskLogFiles.materializeHistoryFile(for: log)
-            } catch {
-                NSLog("⚠️ History log file update failed: \(error)")
+        if task != nil, !target.isBackgroundService, !target.isManualOnly,
+           oldName != target.name || wasBackgroundService || wasManualOnly {
+            for log in target.executionLogs {
+                do {
+                    try TaskLogFiles.materializeHistoryFile(for: log)
+                } catch {
+                    NSLog("⚠️ History log file update failed: \(error)")
+                }
             }
         }
 

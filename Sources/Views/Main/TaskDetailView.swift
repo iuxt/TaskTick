@@ -5,6 +5,7 @@ import TaskTickCore
 struct TaskDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openWindow) private var openWindow
+    @Query private var recentLogs: [ExecutionLog]
     let task: ScheduledTask
     @State private var showingDeleteAlert = false
     @State private var showingClearLogsAlert = false
@@ -17,6 +18,11 @@ struct TaskDetailView: View {
     @StateObject private var scheduler = TaskScheduler.shared
     @ObservedObject private var executor = ScriptExecutor.shared
     @AppStorage("logs.streamManualToFile") private var streamManualToFile = true
+
+    init(task: ScheduledTask) {
+        self.task = task
+        _recentLogs = Query(ExecutionLog.history(for: task.id, limit: 10))
+    }
 
     var isRunning: Bool {
         scheduler.runningTaskIDs.contains(task.id)
@@ -537,13 +543,14 @@ struct TaskDetailView: View {
     // MARK: - Recent Logs Card
 
     private var recentLogsCard: some View {
-        let allLogs = task.executionLogs.filter { $0.modelContext != nil }
+        let logs = recentLogs.filter { $0.modelContext != nil }
+        let total = (try? modelContext.fetchCount(ExecutionLog.history(for: task.id))) ?? logs.count
         return GlassCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label(L10n.tr("task.detail.recent_logs"), systemImage: "list.bullet.rectangle")
                         .font(.headline)
-                    Text("\(allLogs.count)")
+                    Text("\(total)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
@@ -558,10 +565,6 @@ struct TaskDetailView: View {
                     .buttonStyle(.borderless)
                     .pointerCursor()
                 }
-
-                let logs = allLogs
-                    .sorted { $0.startedAt > $1.startedAt }
-                    .prefix(10)
 
                 if logs.isEmpty {
                     HStack {
@@ -579,7 +582,7 @@ struct TaskDetailView: View {
                     }
                 } else {
                     VStack(spacing: 4) {
-                        ForEach(Array(logs)) { log in
+                        ForEach(logs) { log in
                             recentLogRow(log)
                         }
                     }
@@ -671,9 +674,7 @@ struct TaskDetailView: View {
     /// The newest run's captured output, right under the run list — answers
     /// "what did it print this time?" without a trip into the logs sheet.
     private var lastOutputCard: some View {
-        let latest = task.executionLogs
-            .filter { $0.modelContext != nil }
-            .max(by: { $0.startedAt < $1.startedAt })
+        let latest = recentLogs.first { $0.modelContext != nil }
         // Prefer stdout, fall back to stderr — the same rule notifications use,
         // so the card and the banner never disagree about "the output".
         let raw: String = latest.map {

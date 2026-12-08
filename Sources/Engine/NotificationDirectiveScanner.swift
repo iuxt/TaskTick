@@ -41,18 +41,22 @@ final class NotificationDirectiveScanner: @unchecked Sendable {
         var out = Data()
         var directives: [NotificationDirective] = []
 
-        // Drain every complete line (terminated by \n).
-        while let nl = buffer.firstIndex(of: 0x0A) {
+        // Walk the chunk once and copy ordinary lines together.
+        var cursor = buffer.startIndex
+        var passthroughStart = cursor
+        while let nl = buffer[cursor...].firstIndex(of: 0x0A) {
             let afterNL = buffer.index(after: nl)
-            let lineBytes = Data(buffer[buffer.startIndex..<nl]) // without the \n
+            let lineBytes = buffer[cursor..<nl]
             if isAtLineStart, let directive = Self.parseDirective(lineBytes) {
-                directives.append(directive) // strip the directive line and its \n
-            } else {
-                out.append(buffer[buffer.startIndex..<afterNL]) // line + \n, verbatim
+                out.append(buffer[passthroughStart..<cursor])
+                directives.append(directive)
+                passthroughStart = afterNL
             }
-            buffer.removeSubrange(buffer.startIndex..<afterNL)
+            cursor = afterNL
             isAtLineStart = true
         }
+        out.append(buffer[passthroughStart..<cursor])
+        buffer.removeSubrange(buffer.startIndex..<cursor)
 
         // Trailing partial line (no \n): release unless it might still be a directive.
         if !buffer.isEmpty,
@@ -90,6 +94,11 @@ final class NotificationDirectiveScanner: @unchecked Sendable {
     /// Decodes with the same `decodeProcessOutput` helper the sinks use, so a
     /// directive carrying leading ANSI (colored logs, `set -x`) is recognized.
     private static func parseDirective(_ lineBytes: Data) -> NotificationDirective? {
+        guard let first = lineBytes.first else { return nil }
+        // An ordinary printable ASCII prefix survives decoding and trimming,
+        // so these lines cannot be directives. Other prefixes may contain ANSI
+        // or whitespace and still need the full parser.
+        if (0x21...0x7e).contains(first), first != 0x40 { return nil }
         let text = decodeProcessOutput(lineBytes)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix(sentinel) else { return nil }

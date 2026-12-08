@@ -33,7 +33,7 @@ final class DatabaseBackup: ObservableObject {
 
     private var timer: Timer?
     private var modelContext: ModelContext?
-    private var isRestoring = false
+    private(set) var isRestoring = false
 
     // MARK: - Settings (persisted via UserDefaults)
 

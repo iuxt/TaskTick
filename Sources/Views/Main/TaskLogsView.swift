@@ -3,17 +3,45 @@ import SwiftData
 import TaskTickCore
 
 struct TaskLogsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     let task: ScheduledTask
     var initialSelectedLogId: UUID?
+
+    @State private var limit = 200
+
+    var body: some View {
+        TaskLogHistory(task: task, initialSelectedLogId: initialSelectedLogId, limit: limit) {
+            limit += 200
+        }
+    }
+}
+
+private struct TaskLogHistory: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Query private var records: [ExecutionLog]
+    let task: ScheduledTask
+    let initialSelectedLogId: UUID?
+    let limit: Int
+    let loadNextPage: () -> Void
 
     @State private var selection: Set<ExecutionLog> = []
     @State private var logsToDelete: [ExecutionLog] = []
     @State private var showingDeleteAlert = false
 
-    var sortedLogs: [ExecutionLog] {
-        task.executionLogs.filter { $0.modelContext != nil }.sorted { $0.startedAt > $1.startedAt }
+    init(task: ScheduledTask, initialSelectedLogId: UUID?, limit: Int, loadNextPage: @escaping () -> Void) {
+        self.task = task
+        self.initialSelectedLogId = initialSelectedLogId
+        self.limit = limit
+        self.loadNextPage = loadNextPage
+        _records = Query(ExecutionLog.history(for: task.id, limit: limit))
+    }
+
+    private var visibleLogs: [ExecutionLog] {
+        records.filter { $0.modelContext != nil }
+    }
+
+    private var totalCount: Int {
+        (try? modelContext.fetchCount(ExecutionLog.history(for: task.id))) ?? visibleLogs.count
     }
 
     /// The single log driving the detail pane. Multi-select is for bulk
@@ -24,11 +52,12 @@ struct TaskLogsView: View {
     }
 
     var body: some View {
+        let logs = visibleLogs
         Group {
-            if sortedLogs.isEmpty {
+            if logs.isEmpty {
                 emptyView
             } else {
-                splitView
+                splitView(logs: logs, totalCount: totalCount)
             }
         }
         .frame(minWidth: 750, minHeight: 480)
@@ -44,8 +73,11 @@ struct TaskLogsView: View {
         .onAppear {
             guard selection.isEmpty else { return }
             let initial = initialSelectedLogId.flatMap { id in
-                sortedLogs.first { $0.id == id }
-            } ?? sortedLogs.first
+                if let visible = logs.first(where: { $0.id == id }) { return visible }
+                let taskID = task.id
+                let descriptor = FetchDescriptor<ExecutionLog>(predicate: #Predicate { $0.id == id && $0.task?.id == taskID })
+                return try? modelContext.fetch(descriptor).first
+            } ?? logs.first
             if let initial { selection = [initial] }
         }
     }
@@ -53,7 +85,7 @@ struct TaskLogsView: View {
     /// Selection filtered down to models still backed by the context, in the
     /// list's display order.
     private var liveSelection: [ExecutionLog] {
-        sortedLogs.filter { selection.contains($0) }
+        selection.filter { $0.modelContext != nil }.sorted { $0.startedAt > $1.startedAt }
     }
 
     /// macOS convention: right-clicking inside the selection acts on the whole
@@ -72,9 +104,9 @@ struct TaskLogsView: View {
     }
 
     private func deleteLogs(_ targets: [ExecutionLog]) {
-        // Resolve the successor before deleting — afterwards `sortedLogs`
+        // Resolve the successor before deleting — afterwards the query
         // has already dropped these rows and they're invalidated.
-        let successor = LogDeletion.selectionAfterDeleting(targets, from: sortedLogs)
+        let successor = LogDeletion.selectionAfterDeleting(targets, from: visibleLogs)
         LogDeletion.delete(targets, in: modelContext)
         selection = successor.map { [$0] } ?? []
     }
@@ -94,40 +126,48 @@ struct TaskLogsView: View {
         }
     }
 
-    private var splitView: some View {
+    private func splitView(logs: [ExecutionLog], totalCount: Int) -> some View {
         NavigationSplitView {
-            List(sortedLogs, selection: $selection) { log in
-                HStack(spacing: 8) {
-                    StatusBadge(status: log.status, compact: true)
+            List(selection: $selection) {
+                ForEach(logs) { log in
+                    HStack(spacing: 8) {
+                        StatusBadge(status: log.status, compact: true)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(log.startedAt.formatted(date: .abbreviated, time: .standard))
-                            .font(.subheadline)
-                        if let ms = log.durationMs {
-                            Text(ExecutionLog.formatDuration(ms))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(log.startedAt.formatted(date: .abbreviated, time: .standard))
+                                .font(.subheadline)
+                            if let ms = log.durationMs {
+                                Text(ExecutionLog.formatDuration(ms))
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                    .monospacedDigit()
+                            }
+                        }
+
+                        Spacer()
+                    }
+                    .tag(log)
+                    .padding(.vertical, 2)
+                    .contextMenu {
+                        let targets = deleteTargets(rightClicked: log)
+                        Button(deleteMenuTitle(count: targets.count),
+                               systemImage: "trash",
+                               role: .destructive) {
+                            logsToDelete = targets
+                            showingDeleteAlert = true
                         }
                     }
-
-                    Spacer()
                 }
-                .tag(log)
-                .padding(.vertical, 2)
-                .contextMenu {
-                    let targets = deleteTargets(rightClicked: log)
-                    Button(deleteMenuTitle(count: targets.count),
-                           systemImage: "trash",
-                           role: .destructive) {
-                        logsToDelete = targets
-                        showingDeleteAlert = true
-                    }
+                if totalCount > limit {
+                    Color.clear.frame(height: 1)
+                        .accessibilityHidden(true)
+                        .id(limit)
+                        .onAppear(perform: loadNextPage)
                 }
             }
             .frame(minWidth: 240)
             .navigationTitle(task.name)
-            .navigationSubtitle("\(sortedLogs.count) \(L10n.tr("log.count_suffix"))")
+            .navigationSubtitle("\(totalCount) \(L10n.tr("log.count_suffix"))")
             .toolbar {
                 // Export sits in the cancellation slot so it renders to the
                 // LEFT of Close; Close keeps Esc via an explicit shortcut
@@ -136,7 +176,7 @@ struct TaskLogsView: View {
                     LogExportMenu(
                         title: L10n.tr("log.export"),
                         selectedEnabled: !liveSelection.isEmpty,
-                        allEnabled: !sortedLogs.isEmpty,
+                        allEnabled: totalCount > 0,
                         onExportSelected: {
                             let picked = liveSelection
                             if picked.count == 1, let log = picked.first {
@@ -146,7 +186,13 @@ struct TaskLogsView: View {
                             }
                         },
                         onExportAll: {
-                            LogExporter.exportLogs(sortedLogs, nameHint: task.name)
+                            do {
+                                let allLogs = try modelContext.fetch(ExecutionLog.history(for: task.id))
+                                LogExporter.exportLogs(allLogs, nameHint: task.name)
+                            } catch {
+                                presentErrorAlert(titleKey: "error.export_failed.title",
+                                                  messageKey: "error.export_failed.message", error: error)
+                            }
                         }
                     )
                     .help(L10n.tr("log.export"))

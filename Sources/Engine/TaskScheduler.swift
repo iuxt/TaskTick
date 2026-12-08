@@ -93,51 +93,49 @@ final class TaskScheduler: ObservableObject {
 
         guard isRunning, !isPausedForRestore, let modelContext else { return }
 
-        let descriptor = FetchDescriptor<ScheduledTask>(
-            predicate: #Predicate { $0.isEnabled }
-        )
-        guard let tasks = try? modelContext.fetch(descriptor) else { return }
-
-        // Find the earliest nextRunAt
         let now = Date()
-        var earliest: Date?
-
-        for task in tasks {
-            // Defer runOnLaunch tasks until the launch sweep runs (issue #25).
-            // Skipping here also prevents `runMissedExecution` from double-firing
-            // them when both flags are set.
-            if !hasFiredLaunchTasks && task.runOnLaunch { continue }
-
-            guard let nextRun = task.nextRunAt else { continue }
-            if nextRun <= now {
-                let overdueSeconds = now.timeIntervalSince(nextRun)
-                if overdueSeconds <= 60 || task.runMissedExecution {
-                    // On-time (within 60s tolerance) or missed with runMissedExecution enabled
+        let launchSweepFinished = hasFiredLaunchTasks
+        let due = FetchDescriptor<ScheduledTask>(predicate: #Predicate {
+            $0.isEnabled && (launchSweepFinished || !$0.runOnLaunch)
+                && $0.nextRunAt != nil && $0.nextRunAt! <= now
+        })
+        do {
+            let tasks = try modelContext.fetch(due)
+            for task in tasks {
+                guard let nextRun = task.nextRunAt else { continue }
+                if now.timeIntervalSince(nextRun) <= 60 || task.runMissedExecution {
                     fireTask(task)
                 } else {
-                    // Missed execution without runMissedExecution, skip to next
-                    let nextDate = computeNextRunDate(for: task, after: now)
-                    task.nextRunAt = nextDate
-                    do { try modelContext.save() } catch { NSLog("⚠️ TaskScheduler save failed: \(error)") }
-                    if let nextDate, nextDate < (earliest ?? .distantFuture) {
-                        earliest = nextDate
-                    }
+                    task.nextRunAt = computeNextRunDate(for: task, after: now)
                 }
-                continue
             }
-            if nextRun < (earliest ?? .distantFuture) {
-                earliest = nextRun
-            }
-        }
+            if !tasks.isEmpty { saveScheduleChanges() }
 
-        guard let fireDate = earliest else { return }
-
-        let interval = fireDate.timeIntervalSince(now)
-        masterTimer = Timer.scheduledTimer(withTimeInterval: max(interval, 0.1), repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                self?.timerFired()
+            // An overdue occurrence held by a running task is reconsidered on completion.
+            // Ask the store for just the next future row so neither case scans all tasks.
+            var future = FetchDescriptor<ScheduledTask>(
+                predicate: #Predicate {
+                    $0.isEnabled && (launchSweepFinished || !$0.runOnLaunch)
+                        && $0.nextRunAt != nil && $0.nextRunAt! > now
+                },
+                sortBy: [SortDescriptor(\ScheduledTask.nextRunAt)]
+            )
+            future.fetchLimit = 1
+            guard let fireDate = try modelContext.fetch(future).first?.nextRunAt else { return }
+            masterTimer = Timer.scheduledTimer(
+                withTimeInterval: max(fireDate.timeIntervalSinceNow, 0.1), repeats: false
+            ) { [weak self] _ in
+                Task { @MainActor in self?.rebuildSchedule() }
             }
+        } catch {
+            NSLog("⚠️ TaskScheduler fetch failed: \(error)")
         }
+    }
+
+    private func saveScheduleChanges() {
+        guard let modelContext, modelContext.hasChanges else { return }
+        do { try modelContext.save() }
+        catch { NSLog("⚠️ TaskScheduler save failed: \(error)") }
     }
 
     func pauseForRestore() {
@@ -202,35 +200,6 @@ final class TaskScheduler: ObservableObject {
 
     // MARK: - Private
 
-    private func timerFired() {
-        guard isRunning, !isPausedForRestore, let modelContext else { return }
-
-        let now = Date()
-        let descriptor = FetchDescriptor<ScheduledTask>(
-            predicate: #Predicate { $0.isEnabled }
-        )
-        guard let tasks = try? modelContext.fetch(descriptor) else { return }
-
-        for task in tasks {
-            // Defer runOnLaunch tasks until the launch sweep runs (issue #25).
-            if !hasFiredLaunchTasks && task.runOnLaunch { continue }
-
-            if let nextRun = task.nextRunAt, nextRun <= now {
-                let overdueSeconds = now.timeIntervalSince(nextRun)
-                if overdueSeconds <= 60 || task.runMissedExecution {
-                    fireTask(task)
-                } else {
-                    // Missed execution without runMissedExecution, skip to next
-                    let nextDate = computeNextRunDate(for: task, after: now)
-                    task.nextRunAt = nextDate
-                    do { try modelContext.save() } catch { NSLog("⚠️ TaskScheduler save failed: \(error)") }
-                }
-            }
-        }
-
-        rebuildSchedule()
-    }
-
     /// Fires every enabled task with `runOnLaunch == true` exactly once per
     /// `start()` cycle. Called 3s after `start()`. After this runs,
     /// `hasFiredLaunchTasks` flips to true so `rebuildSchedule()` resumes
@@ -250,6 +219,7 @@ final class TaskScheduler: ObservableObject {
         for task in tasks {
             fireTask(task, triggeredBy: .launch)
         }
+        if !tasks.isEmpty { saveScheduleChanges() }
     }
 
     /// Start services whose Start at Login switch is on once TaskTick launches.
@@ -294,7 +264,6 @@ final class TaskScheduler: ObservableObject {
            task.executionCount >= maxCount {
             task.nextRunAt = nil
             task.isEnabled = false
-            do { try modelContext.save() } catch { NSLog("⚠️ TaskScheduler save failed: \(error)") }
             return
         }
 
@@ -317,16 +286,12 @@ final class TaskScheduler: ObservableObject {
             task.nextRunAt = nextDate
         }
 
-        do {
-            try modelContext.save()
-        } catch {
-            NSLog("⚠️ Failed to save before task execution: \(error)")
-        }
-
         Task { @MainActor in
             await executor.execute(task: task, triggeredBy: triggeredBy, modelContext: modelContext)
             runningTaskIDs.remove(taskId)
-            rebuildSchedule()
+            if task.modelContext != nil, task.isEnabled, let nextRun = task.nextRunAt, nextRun <= Date() {
+                rebuildSchedule()
+            }
         }
     }
 

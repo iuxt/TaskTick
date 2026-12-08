@@ -31,9 +31,7 @@ struct LogExporter {
         guard !logs.isEmpty else { return }
         let hint = sanitize(nameHint)
         let folder = "\(hint)-logs-\(fileStamp.string(from: Date()))"
-        let files = namedFiles(for: logs)
-
-        save(render: { try makeZip(folderName: folder, files: files, to: $0) },
+        save(render: { try makeZip(folderName: folder, logs: logs, to: $0) },
              contentType: .zip,
              suggestedName: "\(folder).zip")
     }
@@ -66,28 +64,11 @@ struct LogExporter {
 
     // MARK: - Zip
 
-    /// One `<date>-<task>.log` file per log, with the date leading so the archive
-    /// sorts chronologically. Collisions (same task, same second) get a numeric suffix.
-    private static func namedFiles(for logs: [ExecutionLog]) -> [(name: String, contents: String)] {
-        var used = Set<String>()
-        return logs.map { log in
-            let base = "\(fileStamp.string(from: log.startedAt))-\(sanitize(log.task?.name ?? L10n.tr("log.unknown_task")))"
-            var name = "\(base).log"
-            var n = 2
-            while used.contains(name) {
-                name = "\(base)-\(n).log"
-                n += 1
-            }
-            used.insert(name)
-            return (name, renderOne(log))
-        }
-    }
-
-    /// Build a `.zip` at `destination` from in-memory log files. Uses
+    /// Build a `.zip` at `destination` one log at a time. Uses
     /// `NSFileCoordinator(.forUploading)` — the system's dependency-free zipper —
     /// over a temporary folder so the archive contains `<folderName>/<file>.log`.
     private static func makeZip(folderName: String,
-                                files: [(name: String, contents: String)],
+                                logs: [ExecutionLog],
                                 to destination: URL) throws {
         let fm = FileManager.default
         let tmpRoot = fm.temporaryDirectory.appendingPathComponent("tasktick-export-\(UUID().uuidString)", isDirectory: true)
@@ -95,8 +76,18 @@ struct LogExporter {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmpRoot) }
 
-        for file in files {
-            try file.contents.write(to: dir.appendingPathComponent(file.name), atomically: true, encoding: .utf8)
+        var occurrences: [String: Int] = [:]
+        var used = Set<String>()
+        for log in logs where log.modelContext != nil {
+            let base = "\(fileStamp.string(from: log.startedAt))-\(sanitize(log.task?.name ?? L10n.tr("log.unknown_task")))"
+            var number = occurrences[base, default: 1]
+            var name = number == 1 ? "\(base).log" : "\(base)-\(number).log"
+            while !used.insert(name).inserted {
+                number += 1
+                name = "\(base)-\(number).log"
+            }
+            occurrences[base] = number + 1
+            try renderOne(log).write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
 
         let coordinator = NSFileCoordinator()

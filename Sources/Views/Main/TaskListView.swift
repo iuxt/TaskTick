@@ -310,6 +310,7 @@ struct TaskListView: View {
 
 struct TaskListRow: View {
     @ObservedObject private var executor = ScriptExecutor.shared
+    @Query private var recentLogs: [ExecutionLog]
     let task: ScheduledTask
     let isRunning: Bool
     /// `List(selection:)` paints the selected row in the system accent
@@ -318,6 +319,13 @@ struct TaskListRow: View {
     /// preserves the at-a-glance meaning that the inverse-colour variant
     /// destroyed. The dot reads fine against the accent background.
     let isSelected: Bool
+
+    init(task: ScheduledTask, isRunning: Bool, isSelected: Bool) {
+        self.task = task
+        self.isRunning = isRunning
+        self.isSelected = isSelected
+        _recentLogs = Query(ExecutionLog.history(for: task.id, limit: 1))
+    }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -350,10 +358,7 @@ struct TaskListRow: View {
     /// The most recent completed or in-progress execution's status, derived
     /// from the task's execution logs. `nil` when the task has never run.
     private var latestExecutionStatus: ExecutionStatus? {
-        task.executionLogs
-            .filter { $0.modelContext != nil }
-            .max { $0.startedAt < $1.startedAt }?
-            .status
+        recentLogs.first { $0.modelContext != nil }?.status
     }
 
     var body: some View {

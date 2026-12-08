@@ -101,124 +101,78 @@ public struct LineBuffer: Sendable {
     }
 }
 
-private struct TaskBuffer {
-    var stdout = LineBuffer()
-    var stderr = LineBuffer()
-    var stdoutDecoder = ProcessOutputDecoder()
-    var stderrDecoder = ProcessOutputDecoder()
-}
-
 @MainActor
 final class LiveOutputManager: ObservableObject {
     static let shared = LiveOutputManager()
 
-    /// Per-task tick counter. Incremented when a task's buffer changes and
-    /// the throttle window expires. SwiftUI observers re-render when this
-    /// dict changes, then read the materialized string via `stdout(for:)`.
-    ///
-    /// We don't `@Published` the buffer directly because (a) materializing
-    /// to a String on every chunk is what we're escaping, and (b) buffers
-    /// contain `[String]` whose diff cost is irrelevant to SwiftUI — only
-    /// the tick matters as a re-render trigger.
+    /// Only change counters are published. The bounded output is maintained by
+    /// the worker that reads the pipe and materialized only when a view asks.
     @Published private(set) var tick: [UUID: Int] = [:]
 
     private var trackingIDs: Set<UUID> = []
-    private var buffers: [UUID: TaskBuffer] = [:]
-    private var pendingFlush: Set<UUID> = []
-    private var throttleWorkItem: DispatchWorkItem?
+    private var buffers: [UUID: IOBatcher] = [:]
+    private var waitingForRegistration: Set<UUID> = []
 
     private init() {}
 
-    // MARK: - Tracking lifecycle
-
-    func startTracking(taskId: UUID) {
-        buffers[taskId] = TaskBuffer()
+    func startTracking(taskId: UUID, waitForRegistration: Bool = false) {
+        buffers[taskId] = IOBatcher(taskId: taskId)
         trackingIDs.insert(taskId)
+        if waitForRegistration { waitingForRegistration.insert(taskId) }
         tick[taskId, default: 0] += 1
     }
 
+    func processRegistered(taskId: UUID) {
+        if waitingForRegistration.remove(taskId) != nil {
+            tick[taskId, default: 0] += 1
+        }
+    }
+
     func stopTracking(taskId: UUID, preservingOutput: Bool = false) {
-        flushNow()
+        waitingForRegistration.remove(taskId)
         trackingIDs.remove(taskId)
         if preservingOutput {
-            // Services keep only the current session's bounded live buffer.
             tick[taskId, default: 0] += 1
         } else {
             buffers.removeValue(forKey: taskId)
             tick.removeValue(forKey: taskId)
         }
-        pendingFlush.remove(taskId)
     }
 
-    // MARK: - Append
+    func outputBuffer(for taskId: UUID) -> IOBatcher? {
+        buffers[taskId]
+    }
 
-    func clear(taskId: UUID) {
-        guard buffers[taskId] != nil else { return }
-        buffers[taskId] = TaskBuffer()
-        pendingFlush.remove(taskId)
+    func outputChanged(taskId: UUID, buffer: IOBatcher) {
+        guard buffers[taskId] === buffer, trackingIDs.contains(taskId),
+              !waitingForRegistration.contains(taskId) else { return }
         tick[taskId, default: 0] += 1
     }
 
+    func clear(taskId: UUID) {
+        buffers[taskId]?.clear()
+        if buffers[taskId] != nil { tick[taskId, default: 0] += 1 }
+    }
+
     func appendStdout(taskId: UUID, data: Data) {
-        guard var buffer = buffers[taskId] else { return }
-        let str = buffer.stdoutDecoder.decode(data)
-        buffers[taskId] = buffer
-        guard !str.isEmpty else { return }
-        buffer.stdout.append(str)
-        buffers[taskId] = buffer
-        pendingFlush.insert(taskId)
-        scheduleFlush()
+        buffers[taskId]?.appendStdout(data)
     }
 
     func appendStderr(taskId: UUID, data: Data) {
-        guard var buffer = buffers[taskId] else { return }
-        let str = buffer.stderrDecoder.decode(data)
-        buffers[taskId] = buffer
-        guard !str.isEmpty else { return }
-        buffer.stderr.append(str)
-        buffers[taskId] = buffer
-        pendingFlush.insert(taskId)
-        scheduleFlush()
+        buffers[taskId]?.appendStderr(data)
     }
 
-    // MARK: - Read API (materialize on demand)
-
     func stdout(for taskId: UUID) -> String? {
-        guard let buf = buffers[taskId] else { return nil }
-        return buf.stdout.isEmpty ? nil : buf.stdout.materialize()
+        guard !waitingForRegistration.contains(taskId) else { return nil }
+        return buffers[taskId]?.stdout()
     }
 
     func stderr(for taskId: UUID) -> String? {
-        guard let buf = buffers[taskId] else { return nil }
-        return buf.stderr.isEmpty ? nil : buf.stderr.materialize()
+        guard !waitingForRegistration.contains(taskId) else { return nil }
+        return buffers[taskId]?.stderr()
     }
 
     func isTracking(_ taskId: UUID) -> Bool {
         trackingIDs.contains(taskId)
-    }
-
-    // MARK: - Throttled flush
-
-    private func scheduleFlush() {
-        // Coalesce the per-task tick increment into a single trailing-edge
-        // flush every 100ms. The first chunk after a quiet period still
-        // gets a 100ms latency hit before the user sees it — acceptable for
-        // live log streaming and well under perceptible UI lag.
-        if throttleWorkItem != nil { return }
-        let item = DispatchWorkItem { [weak self] in
-            self?.flushNow()
-        }
-        throttleWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: item)
-    }
-
-    private func flushNow() {
-        throttleWorkItem?.cancel()
-        throttleWorkItem = nil
-        guard !pendingFlush.isEmpty else { return }
-        for id in pendingFlush {
-            tick[id, default: 0] += 1
-        }
-        pendingFlush.removeAll()
     }
 }

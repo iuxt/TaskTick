@@ -107,4 +107,27 @@ struct LogFileWriterTests {
         let second = try String(contentsOfFile: path + ".2", encoding: .utf8)
         #expect(second + first + active == "abc🙂def")
     }
+
+    @Test("A capped execution file preserves UTF-8 and accepts new output after clear")
+    func cappedExecutionFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("execution.log")
+        let writer = try #require(LogFileWriter(
+            taskName: "scheduled", path: url.path, maximumBytes: 64, truncateAtLimit: true
+        ))
+        writer.append(Data(String(repeating: "🙂", count: 30).utf8))
+        writer.append(Data("discarded".utf8))
+        let content = try String(contentsOf: url, encoding: .utf8)
+        #expect(content.hasPrefix("🙂"))
+        #expect(content.hasSuffix("[Log file size limit reached]\n"))
+        #expect(content.utf8.count <= 64)
+        #expect(!content.contains("discarded"))
+        #expect(LogFileWriter.filesIncludingArchives(at: url) == [url])
+        try writer.clear()
+        writer.append(Data("fresh output".utf8))
+        writer.close()
+        #expect(try String(contentsOf: url, encoding: .utf8) == "fresh output")
+    }
 }

@@ -16,6 +16,8 @@ final class LogFileWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.iuxt.tasktick.logwriter")
     private let maximumBytes: Int64
     private let rotationCount: Int
+    private let truncateAtLimit: Bool
+    private var didReachLimit = false
     private var currentBytes: Int64
     enum Stream { case stdout, stderr }
     private var stdoutDecoder = ProcessOutputDecoder()
@@ -27,7 +29,8 @@ final class LogFileWriter: @unchecked Sendable {
         path: String? = nil,
         append: Bool = false,
         maximumBytes: Int64 = 0,
-        rotationCount: Int = 0
+        rotationCount: Int = 0,
+        truncateAtLimit: Bool = false
     ) {
         let url: URL
         if let path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -55,24 +58,54 @@ final class LogFileWriter: @unchecked Sendable {
         self.handle = handle
         self.maximumBytes = max(0, maximumBytes)
         self.rotationCount = max(0, rotationCount)
+        self.truncateAtLimit = truncateAtLimit && maximumBytes > 0
         self.currentBytes = size
     }
 
-    /// Append a chunk. Safe to call from any thread; serialized through an
-    /// internal queue so concurrent stdout/stderr handlers don't interleave
-    /// inside a single write() syscall.
+    /// Serialize each chunk with clear and rotation. If the disk falls behind,
+    /// backpressure reaches the pipe reader instead of queuing unbounded output.
     ///
     /// Each stream keeps its own ANSI and UTF-8 state between pipe reads.
     func append(_ data: Data, stream: Stream = .stdout) {
         guard !data.isEmpty else { return }
-        queue.async { [weak self] in
-            guard let self, self.handle != nil else { return }
+        queue.sync {
+            guard handle != nil, !didReachLimit else { return }
             let text: String
             switch stream {
-            case .stdout: text = self.stdoutDecoder.decode(data)
-            case .stderr: text = self.stderrDecoder.decode(data)
+            case .stdout: text = stdoutDecoder.decode(data)
+            case .stderr: text = stderrDecoder.decode(data)
             }
-            self.writeRotating(Data(text.utf8))
+            write(Data(text.utf8))
+        }
+    }
+
+    private static let limitMarker = Data("\n[Log file size limit reached]\n".utf8)
+    static let scheduledRunMaximumBytes: Int64 = 10 * 1024 * 1024
+
+    private func write(_ data: Data) {
+        guard !data.isEmpty, let handle, !didReachLimit else { return }
+        guard truncateAtLimit else {
+            writeRotating(data)
+            return
+        }
+
+        let marker = Self.limitMarker.prefix(Int(maximumBytes))
+        let available = max(0, Int(maximumBytes - currentBytes))
+        let remaining = max(0, available - marker.count)
+        if data.count <= remaining {
+            do {
+                try handle.write(contentsOf: data)
+                currentBytes += Int64(data.count)
+            } catch {
+                // The failed write may have advanced the file offset.
+                didReachLimit = true
+            }
+        } else {
+            let count = Self.scalarBoundary(in: data, at: remaining)
+            var finalChunk = data.prefix(count)
+            finalChunk.append(marker.prefix(available - count))
+            didReachLimit = true
+            try? handle.write(contentsOf: finalChunk)
         }
     }
 
@@ -99,9 +132,7 @@ final class LogFileWriter: @unchecked Sendable {
             // scalar rather than splitting its continuation bytes between two
             // individually-invalid log files.
             if offset + count < data.count {
-                while count > 0, Self.isUTF8Continuation(data[offset + count]) {
-                    count -= 1
-                }
+                count = Self.scalarBoundary(in: data, at: offset + count, floor: offset) - offset
             }
             if count == 0 {
                 if currentBytes > 0 {
@@ -157,6 +188,14 @@ final class LogFileWriter: @unchecked Sendable {
         (byte & 0xC0) == 0x80
     }
 
+    private static func scalarBoundary(in data: Data, at end: Int, floor: Int = 0) -> Int {
+        var boundary = end
+        while boundary > floor, isUTF8Continuation(data[boundary]) {
+            boundary -= 1
+        }
+        return boundary
+    }
+
     private func rotatedURL(_ index: Int) -> URL {
         URL(fileURLWithPath: fileURL.path + ".\(index)")
     }
@@ -177,6 +216,7 @@ final class LogFileWriter: @unchecked Sendable {
                 try Self.truncate(fileURL)
             }
             currentBytes = 0
+            didReachLimit = false
             stdoutDecoder = ProcessOutputDecoder()
             stderrDecoder = ProcessOutputDecoder()
         }
@@ -193,8 +233,8 @@ final class LogFileWriter: @unchecked Sendable {
     /// no-ops. The on-disk file is left in place for the user to inspect.
     func close() {
         queue.sync { [self] in
-            writeRotating(Data(stdoutDecoder.finish().utf8))
-            writeRotating(Data(stderrDecoder.finish().utf8))
+            write(Data(stdoutDecoder.finish().utf8))
+            write(Data(stderrDecoder.finish().utf8))
             try? handle?.close()
             handle = nil
         }
@@ -265,9 +305,12 @@ final class LogFileWriter: @unchecked Sendable {
     }
 
     static func executionFileURL(taskName: String, logId: UUID, startedAt: Date) -> URL? {
-        let stamp = ISO8601DateFormatter().string(from: startedAt).replacingOccurrences(of: ":", with: "-")
-        return executionDirectory(for: taskName)?
-            .appendingPathComponent("\(stamp)-\(logId.uuidString.lowercased()).log")
+        executionDirectory(for: taskName).map { executionFileURL(in: $0, logId: logId, startedAt: startedAt) }
+    }
+
+    static func executionFileURL(in directory: URL, logId: UUID, startedAt: Date) -> URL {
+        let stamp = startedAt.ISO8601Format().replacingOccurrences(of: ":", with: "-")
+        return directory.appendingPathComponent("\(stamp)-\(logId.uuidString.lowercased()).log")
     }
 
     /// Never recursively remove a name-based folder: another task can share it.

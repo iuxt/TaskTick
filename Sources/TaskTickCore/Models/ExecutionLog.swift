@@ -61,6 +61,9 @@ public enum TriggerType: String, Codable, Sendable {
 @Model
 public final class ExecutionLog {
     public var id: UUID = UUID()
+    // Deleting a log never deletes its task. The task's inverse still cascades
+    // when the task itself is removed.
+    @Relationship(deleteRule: .noAction, minimumModelCount: 0, maximumModelCount: 1)
     public var task: ScheduledTask?
     public var startedAt: Date = Date()
     public var finishedAt: Date?
@@ -105,6 +108,15 @@ public final class ExecutionLog {
     public var triggeredBy: TriggerType {
         get { TriggerType(rawValue: triggeredByRaw) ?? .manual }
         set { triggeredByRaw = newValue.rawValue }
+    }
+
+    public static func history(for taskID: UUID, limit: Int? = nil) -> FetchDescriptor<ExecutionLog> {
+        var descriptor = FetchDescriptor<ExecutionLog>(
+            predicate: #Predicate { $0.task?.id == taskID },
+            sortBy: [SortDescriptor(\ExecutionLog.startedAt, order: .reverse), SortDescriptor(\ExecutionLog.id)]
+        )
+        descriptor.fetchLimit = limit
+        return descriptor
     }
 
     /// Maximum output size: 512KB

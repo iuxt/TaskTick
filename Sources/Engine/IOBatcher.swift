@@ -1,98 +1,68 @@
 import Foundation
 
-/// Per-task pipe-output coalescer. Accumulates stdout/stderr `Data` chunks
-/// across the 50ms throttle window, then dispatches a single batched call
-/// into `LiveOutputManager` on the main thread.
-///
-/// Why: a busy script (npm run dev + Spring Boot together easily emit
-/// 100+ chunks/sec) fired one `DispatchQueue.main.async` per chunk under
-/// the previous design — main-queue churn alone was enough to glaze the
-/// UI even before SwiftUI Text layout costs hit. Batching reduces that
-/// to ~20 hops/sec at most, regardless of pipe firing rate.
-///
-/// Concurrency: the readabilityHandler runs on an arbitrary GCD thread,
-/// so all internal mutation goes through an NSLock. The main-side flush
-/// is scheduled via `DispatchQueue.main.asyncAfter` and only when no
-/// flush is already pending — first chunk schedules, subsequent chunks
-/// pile onto the same scheduled flush.
+/// Holds a bounded live tail per stream. The pipe reader decodes and updates
+/// the tails inline, while the main queue only receives throttled change notices.
 final class IOBatcher: @unchecked Sendable {
-    private let taskId: UUID
-    private let flushInterval: TimeInterval
+    private struct StreamBuffer {
+        var decoder = ProcessOutputDecoder()
+        var lines = LineBuffer()
 
-    private let lock = NSLock()
-    private var pendingStdout = Data()
-    private var pendingStderr = Data()
-    private var scheduled = false
-
-    init(taskId: UUID, flushInterval: TimeInterval = 0.05) {
-        self.taskId = taskId
-        self.flushInterval = flushInterval
-    }
-
-    func appendStdout(_ data: Data) {
-        let shouldSchedule = mutate { self.pendingStdout.append(data) }
-        if shouldSchedule { scheduleFlush() }
-    }
-
-    func appendStderr(_ data: Data) {
-        let shouldSchedule = mutate { self.pendingStderr.append(data) }
-        if shouldSchedule { scheduleFlush() }
-    }
-
-    /// Called on the main actor when the user clears logs. A scheduled flush
-    /// may still run, but it can only deliver bytes appended after this reset.
-    func clear() {
-        lock.lock()
-        pendingStdout.removeAll(keepingCapacity: true)
-        pendingStderr.removeAll(keepingCapacity: true)
-        lock.unlock()
-    }
-
-    /// Force-flush pending data through the main queue immediately. Called
-    /// at process exit so the last frame lands before tracking is torn down.
-    @MainActor
-    func flushNow() {
-        flush()
-    }
-
-    /// Atomically apply a mutation, then report whether a flush should be
-    /// scheduled (true only when no flush is already pending).
-    private func mutate(_ block: () -> Void) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        block()
-        if scheduled { return false }
-        scheduled = true
-        return true
-    }
-
-    private func scheduleFlush() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + flushInterval) { [weak self] in
-            self?.flush()
+        mutating func append(_ data: Data) -> Bool {
+            let text = decoder.decode(data)
+            guard !text.isEmpty else { return false }
+            lines.append(text)
+            return true
         }
     }
 
-    private func flush() {
-        lock.lock()
-        let so = pendingStdout
-        let se = pendingStderr
-        pendingStdout = Data()
-        pendingStderr = Data()
-        scheduled = false
-        lock.unlock()
+    private let taskId: UUID
+    private let lock = NSLock()
+    private var stdoutBuffer = StreamBuffer()
+    private var stderrBuffer = StreamBuffer()
+    private var notificationPending = false
 
-        if so.isEmpty && se.isEmpty { return }
-        // `LiveOutputManager.shared.appendStdout` is @MainActor. We're on the
-        // main queue because of asyncAfter/async, so it's safe to assume
-        // isolation and call directly without an extra hop.
-        let id = taskId
-        MainActor.assumeIsolated {
-            if !so.isEmpty {
-                LiveOutputManager.shared.appendStdout(taskId: id, data: so)
-            }
-            if !se.isEmpty {
-                LiveOutputManager.shared.appendStderr(taskId: id, data: se)
-            }
+    init(taskId: UUID) {
+        self.taskId = taskId
+    }
+
+    func appendStdout(_ data: Data) {
+        append(data, to: \.stdoutBuffer)
+    }
+
+    func appendStderr(_ data: Data) {
+        append(data, to: \.stderrBuffer)
+    }
+
+    func clear() {
+        lock.withLock {
+            stdoutBuffer = StreamBuffer()
+            stderrBuffer = StreamBuffer()
+        }
+    }
+
+    func stdout() -> String? {
+        let lines = lock.withLock { stdoutBuffer.lines }
+        return lines.isEmpty ? nil : lines.materialize()
+    }
+
+    func stderr() -> String? {
+        let lines = lock.withLock { stderrBuffer.lines }
+        return lines.isEmpty ? nil : lines.materialize()
+    }
+
+    private func append(_ data: Data, to stream: ReferenceWritableKeyPath<IOBatcher, StreamBuffer>) {
+        guard !data.isEmpty else { return }
+        let shouldNotify = lock.withLock {
+            guard self[keyPath: stream].append(data), !notificationPending else { return false }
+            notificationPending = true
+            return true
+        }
+        guard shouldNotify else { return }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { self.notificationPending = false }
+            LiveOutputManager.shared.outputChanged(taskId: self.taskId, buffer: self)
         }
     }
 }

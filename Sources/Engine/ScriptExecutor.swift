@@ -294,7 +294,7 @@ final class ScriptExecutor: ObservableObject {
             return trimmed.isEmpty ? scriptBody : trimmed + "\n" + scriptBody
         }()
 
-        LiveOutputManager.shared.startTracking(taskId: taskId)
+        LiveOutputManager.shared.startTracking(taskId: taskId, waitForRegistration: true)
 
         // Scheduled jobs always get a distinct file matching their recent-run
         // row. Manual scripts and background services retain their log settings.
@@ -311,8 +311,11 @@ final class ScriptExecutor: ObservableObject {
                 guard let url = LogFileWriter.executionFileURL(
                     taskName: taskName, logId: logId, startedAt: startTime
                 ) else { return nil }
-                let writer = LogFileWriter(taskName: taskName, path: url.path)
-                let header = "Task: \(taskName)\nStarted: \(ISO8601DateFormatter().string(from: startTime))\nTrigger: \(triggeredBy.rawValue)\n\n"
+                let writer = LogFileWriter(
+                    taskName: taskName, path: url.path,
+                    maximumBytes: LogFileWriter.scheduledRunMaximumBytes, truncateAtLimit: true
+                )
+                let header = "Task: \(taskName)\nStarted: \(startTime.ISO8601Format())\nTrigger: \(triggeredBy.rawValue)\n\n"
                 writer?.append(Data(header.utf8))
                 return writer
             }
@@ -428,16 +431,14 @@ final class ScriptExecutor: ObservableObject {
         )
         let customNotificationBody = customBody.map(NotificationTemplate.clampForNotification)
 
-        if result.status == .failure || result.status == .timeout {
+        if globalNotificationsEnabled && notifyOnFailure && (result.status == .failure || result.status == .timeout) {
             let exitInfo = "Exit code: \(result.exitCode ?? -1)"
             let stderrLine = result.stderr.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? ""
             let body = customNotificationBody
                 ?? [exitInfo, durationText, stderrLine].filter { !$0.isEmpty }.joined(separator: " · ")
             let title = "[\(L10n.tr("notification.failed"))] \(taskName)"
-            if globalNotificationsEnabled && notifyOnFailure {
-                NotificationManager.shared.sendNotification(title: title, body: body)
-            }
-        } else if result.status == .success {
+            NotificationManager.shared.sendNotification(title: title, body: body)
+        } else if globalNotificationsEnabled && notifyOnSuccess && result.status == .success {
             // "Notify only when output present" mode: polling scripts stay silent on
             // empty runs and only chirp when they `echo` something meaningful.
             // Whitespace-only stdout counts as no output (a script ending in a stray
@@ -451,9 +452,7 @@ final class ScriptExecutor: ObservableObject {
                 let title = "[\(L10n.tr("notification.succeeded"))] \(taskName)"
                 let resolvedBody = customNotificationBody
                     ?? (body.isEmpty ? L10n.tr("notification.success") : body)
-                if globalNotificationsEnabled && notifyOnSuccess {
-                    NotificationManager.shared.sendNotification(title: title, body: resolvedBody)
-                }
+                NotificationManager.shared.sendNotification(title: title, body: resolvedBody)
             }
         }
 
@@ -501,8 +500,14 @@ final class ScriptExecutor: ObservableObject {
                 try LogFileWriter.truncate(url)
             }
         }
-        try activeOutput?.clear()
-        LiveOutputManager.shared.clear(taskId: task.id)
+        if let activeOutput {
+            try activeOutput.clear()
+            if let buffer = LiveOutputManager.shared.outputBuffer(for: task.id) {
+                LiveOutputManager.shared.outputChanged(taskId: task.id, buffer: buffer)
+            }
+        } else {
+            LiveOutputManager.shared.clear(taskId: task.id)
+        }
         for log in task.executionLogs where log.modelContext != nil {
             if isScheduled && log.status != .running {
                 context.delete(log)
@@ -759,13 +764,13 @@ final class ScriptExecutor: ObservableObject {
         private let _stderr = MutableDataBox()
         private let maximumBytes: Int?
         let fileWriter: LogFileWriter?
-        private let batcher: IOBatcher
+        private let batcher: IOBatcher?
         private var outputGeneration = 0
 
-        init(maximumBytes: Int?, taskId: UUID, fileWriter: LogFileWriter?) {
+        init(maximumBytes: Int?, fileWriter: LogFileWriter?, batcher: IOBatcher?) {
             self.maximumBytes = maximumBytes
             self.fileWriter = fileWriter
-            self.batcher = IOBatcher(taskId: taskId)
+            self.batcher = batcher
         }
 
         var generation: Int {
@@ -778,17 +783,15 @@ final class ScriptExecutor: ObservableObject {
             try fileWriter?.clear(includingArchives: true)
             _stdout.data.removeAll(keepingCapacity: true)
             _stderr.data.removeAll(keepingCapacity: true)
-            batcher.clear()
+            batcher?.clear()
             outputGeneration += 1
         }
-
-        @MainActor func flushNow() { batcher.flushNow() }
 
         func appendStdout(_ data: Data) {
             lock.lock()
             append(data, to: _stdout)
             fileWriter?.append(data)
-            batcher.appendStdout(data)
+            batcher?.appendStdout(data)
             lock.unlock()
         }
 
@@ -796,7 +799,7 @@ final class ScriptExecutor: ObservableObject {
             lock.lock()
             append(data, to: _stderr)
             fileWriter?.append(data, stream: .stderr)
-            batcher.appendStderr(data)
+            batcher?.appendStderr(data)
             lock.unlock()
         }
 
@@ -1048,7 +1051,7 @@ final class ScriptExecutor: ObservableObject {
         let semaphore = executionSemaphore
         let outputBuffer = PipeOutputBuffer(
             maximumBytes: captureLimitBytes ?? ExecutionLog.maxOutputSize,
-            taskId: taskId, fileWriter: logFileWriter
+            fileWriter: logFileWriter, batcher: LiveOutputManager.shared.outputBuffer(for: taskId)
         )
         executionOutputs[taskId] = outputBuffer
         return await withCheckedContinuation { continuation in
@@ -1113,10 +1116,7 @@ final class ScriptExecutor: ObservableObject {
                         stdout: "", stderr: message, exitCode: nil,
                         status: control.stopReason ?? .failure, outputGeneration: snapshot.generation
                     )
-                    Task { @MainActor in
-                        outputBuffer.flushNow()
-                        continuation.resume(returning: result)
-                    }
+                    continuation.resume(returning: result)
                     return
                 }
                 // Foundation creates the child in its own group on macOS.
@@ -1124,10 +1124,13 @@ final class ScriptExecutor: ObservableObject {
                 let pid = process.processIdentifier
                 let ownsGroup = getpgid(pid) == pid
                 let capturedStart = ProcessReconciler.startTime(pid: pid)
+                // Output can be drained immediately. Publish it after the
+                // recovery metadata has been written on the main actor.
                 Task { @MainActor in
                     if self.activeLogs[taskId]?.id == logId {
                         self.runningProcesses[taskId] = process
                         self.persistRunningPID(logId: logId, pid: pid, startTime: capturedStart)
+                        LiveOutputManager.shared.processRegistered(taskId: taskId)
                     }
                 }
                 func signalTree(_ signal: Int32) {
@@ -1201,10 +1204,7 @@ final class ScriptExecutor: ObservableObject {
                     stdout: cleanTerminalOutput(decodeProcessOutput(snapshot.stdout)),
                     stderr: cleanTerminalOutput(decodeProcessOutput(snapshot.stderr)),
                     exitCode: exitCode, status: status, outputGeneration: snapshot.generation)
-                Task { @MainActor in
-                    outputBuffer.flushNow()
-                    continuation.resume(returning: result)
-                }
+                continuation.resume(returning: result)
             }
         }
     }
