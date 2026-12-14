@@ -17,6 +17,12 @@
 "task.sort.ascending" = "По возрастанию";
 "task.sort.descending" = "По убыванию";
 "task.search.prompt" = "Поиск задач...";
+"task.search.empty" = "Задачи не найдены";
+"task.search.clear" = "Очистить поиск";
+"task.filter.empty" = "Нет задач этого типа";
+"task.filter.show_all" = "Показать все задачи";
+"task.created_relative" = "Создано %@";
+"task.more" = "Другие действия";
 "task.empty.title" = "Задач пока нет";
 "task.empty.description" = "Нажмите +, чтобы создать первую задачу";
 "task.select.title" = "Выберите задачу";
@@ -73,6 +79,8 @@
 "editor.title.new" = "Новая задача";
 "editor.title.edit" = "Редактирование задачи";
 "editor.cancel" = "Отмена";
+"editor.discard.title" = "Отменить несохранённые изменения?";
+"editor.discard" = "Отменить изменения";
 "editor.save" = "Сохранить";
 "editor.section.basic" = "Основная информация";
 "editor.name" = "Название задачи";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "Запускается независимо от наличия расписания";
 "schedule.trigger_section" = "Триггер";
 "schedule.manual_only" = "Только ручной запуск";
-"schedule.manual_only.help" = "Пропустить планировщик — запуск только через контекстное меню или строку меню";
+"schedule.manual_only.help" = "Выполняется только при ручном запуске, без автоматического расписания.";
 "tasklist.section.scheduled" = "По расписанию";
 "tasklist.section.manual" = "Вручную";
 
@@ -496,9 +504,9 @@
 /* Time */
 /* Background programs */
 "task.mode" = "Task Type";
-"task.mode.scheduled" = "Scheduled";
-"task.mode.manual" = "Manual";
-"task.mode.background" = "Background";
+"task.mode.scheduled" = "По расписанию";
+"task.mode.manual" = "Вручную";
+"task.mode.background" = "Фоновый процесс";
 "task.mode.scheduled.help" = "Run this command on a date, interval, or cron schedule.";
 "task.mode.background.help" = "Manage a long-running command with auto-start, restart supervision, and rotating output logs.";
 "schedule.background_service" = "Background Program";

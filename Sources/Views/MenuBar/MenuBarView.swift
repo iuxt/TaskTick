@@ -3,6 +3,12 @@ import SwiftData
 import TaskTickCore
 
 enum MenuBarTaskSelection {
+    static func manualTasks(from tasks: [ScheduledTask], limit: Int) -> [ScheduledTask] {
+        Array(tasks.filter { TaskKindFilter.manual.includes($0) }
+            .sorted { ($0.lastManualRunAt ?? $0.createdAt) > ($1.lastManualRunAt ?? $1.createdAt) }
+            .prefix(limit))
+    }
+
     static func backgroundTasks(
         from tasks: [ScheduledTask],
         limit: Int
@@ -30,16 +36,18 @@ struct MenuBarView: View {
     @Query(sort: \ScheduledTask.createdAt, order: .reverse) private var tasks: [ScheduledTask]
     @StateObject private var scheduler = TaskScheduler.shared
 
-    /// Caps tuned for the menu bar surface. Scheduled jobs fire on their
-    /// own schedule so the next 3 are usually enough context; background
-    /// processes get more room. Combined cap is
-    /// already implicit (3 + 5 = 8), keeping the popover height bounded.
+    // Bound the popover height even when all three sections have entries.
+    private static let maxManual = 3
     private static let maxScheduled = 3
     private static let maxBackground = 5
 
+    var manualTasks: [ScheduledTask] {
+        MenuBarTaskSelection.manualTasks(from: tasks, limit: Self.maxManual)
+    }
+
     var upcomingTasks: [ScheduledTask] {
         tasks
-            .filter { $0.isEnabled && !$0.isManualOnly && $0.nextRunAt != nil }
+            .filter { $0.isEnabled && TaskKindFilter.scheduled.includes($0) && $0.nextRunAt != nil }
             .sorted { ($0.nextRunAt ?? .distantFuture) < ($1.nextRunAt ?? .distantFuture) }
             .prefix(Self.maxScheduled)
             .map { $0 }
@@ -86,7 +94,7 @@ struct MenuBarView: View {
             Divider()
 
             // Task list
-            if upcomingTasks.isEmpty && backgroundTasks.isEmpty {
+            if upcomingTasks.isEmpty && manualTasks.isEmpty && backgroundTasks.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "tray")
                         .font(.largeTitle)
@@ -99,35 +107,9 @@ struct MenuBarView: View {
                 .padding(.vertical, 24)
             } else {
                 VStack(spacing: 2) {
-                    if !upcomingTasks.isEmpty {
-                        HStack {
-                            Text(L10n.tr("menubar.upcoming"))
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.top, 4)
-
-                        ForEach(upcomingTasks) { task in
-                            MenuBarTaskRow(task: task, isRunning: scheduler.runningTaskIDs.contains(task.id))
-                        }
-                    }
-
-                    if !backgroundTasks.isEmpty {
-                        HStack {
-                            Text(L10n.tr("task.mode.background"))
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.top, upcomingTasks.isEmpty ? 4 : 8)
-
-                        ForEach(backgroundTasks) { task in
-                            MenuBarTaskRow(task: task, isRunning: scheduler.runningTaskIDs.contains(task.id))
-                        }
-                    }
+                    taskSection("menubar.upcoming", tasks: upcomingTasks)
+                    taskSection("task.mode.manual", tasks: manualTasks)
+                    taskSection("task.mode.background", tasks: backgroundTasks)
                 }
                 .padding(8)
             }
@@ -162,6 +144,21 @@ struct MenuBarView: View {
             if !scheduler.isRunning {
                 scheduler.configure(modelContext: modelContext)
                 scheduler.start()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func taskSection(_ title: String, tasks: [ScheduledTask]) -> some View {
+        if !tasks.isEmpty {
+            Text(L10n.tr(title))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+            ForEach(tasks) { task in
+                MenuBarTaskRow(task: task, isRunning: scheduler.runningTaskIDs.contains(task.id))
             }
         }
     }

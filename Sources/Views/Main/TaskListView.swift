@@ -5,11 +5,13 @@ import TaskTickCore
 enum TaskKindFilter: String, CaseIterable {
     case all
     case scheduled
+    case manual
     case background
 
     var label: String {
         switch self {
         case .all: L10n.tr("task.filter.all")
+        case .manual: L10n.tr("task.mode.manual")
         case .scheduled: L10n.tr("task.mode.scheduled")
         case .background: L10n.tr("task.mode.background")
         }
@@ -18,15 +20,18 @@ enum TaskKindFilter: String, CaseIterable {
     var systemImage: String {
         switch self {
         case .all: "tray.full"
+        case .manual: "hand.tap"
         case .scheduled: "calendar.badge.clock"
         case .background: "terminal.fill"
         }
     }
 
-    func includes(_ task: ScheduledTask) -> Bool {
-        switch self {
+    func includes(_ task: ScheduledTask, search: String = "") -> Bool {
+        guard search.isEmpty || task.name.localizedCaseInsensitiveContains(search) else { return false }
+        return switch self {
         case .all: true
-        case .scheduled: !task.isBackgroundService
+        case .scheduled: !task.isBackgroundService && !task.isManualOnly
+        case .manual: !task.isBackgroundService && task.isManualOnly
         case .background: task.isBackgroundService
         }
     }
@@ -40,7 +45,7 @@ struct TaskListView: View {
     @Binding var selectedTask: ScheduledTask?
     @Binding var sortOptionRaw: String
     @Binding var kindFilter: TaskKindFilter
-    @State private var searchText = ""
+    @Binding var searchText: String
     @State private var taskToDelete: ScheduledTask?
     @State private var showingDeleteAlert = false
     @State private var taskToClearLogs: ScheduledTask?
@@ -48,15 +53,13 @@ struct TaskListView: View {
     @StateObject private var scheduler = TaskScheduler.shared
 
     var filteredTasks: [ScheduledTask] {
-        let filtered = tasks.filter { task in
-            let matchesSearch = searchText.isEmpty || task.name.localizedCaseInsensitiveContains(searchText)
-            return kindFilter.includes(task) && matchesSearch
-        }
+        let filtered = tasks.filter { kindFilter.includes($0, search: searchText) }
         let option = TaskSortOption(rawValue: sortOptionRaw) ?? .lastRunDesc
         return option.sort(filtered)
     }
 
     var body: some View {
+        let visibleTasks = filteredTasks
         VStack(spacing: 0) {
             // All task kinds share one list. This menu is an optional filter,
             // not a separate navigation state, so scheduled and background
@@ -78,26 +81,32 @@ struct TaskListView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            if filteredTasks.isEmpty {
+            if visibleTasks.isEmpty {
                 Spacer()
                 VStack(spacing: 12) {
-                    Image(systemName: "checklist")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.quaternary)
-                    Text(L10n.tr("task.empty.title"))
-                        .font(.headline)
+                    Image(systemName: searchText.isEmpty ? "checklist" : "magnifyingglass")
+                        .font(.system(size: 32))
                         .foregroundStyle(.secondary)
-                    Text(L10n.tr("task.empty.description"))
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
+                    if !searchText.isEmpty {
+                        Text(L10n.tr("task.search.empty")).font(.headline)
+                        Button(L10n.tr("task.search.clear")) { searchText = "" }
+                    } else if kindFilter != .all && !tasks.isEmpty {
+                        Text(L10n.tr("task.filter.empty")).font(.headline)
+                        Button(L10n.tr("task.filter.show_all")) { kindFilter = .all }
+                    } else {
+                        Text(L10n.tr("task.empty.title")).font(.headline)
+                        Text(L10n.tr("task.empty.description"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
                 Spacer()
             } else {
                 ScrollViewReader { proxy in
                 List(selection: $selectedTask) {
-                    ForEach(filteredTasks) { task in
+                    ForEach(visibleTasks) { task in
                         taskRow(task)
                     }
                 }
@@ -161,10 +170,10 @@ struct TaskListView: View {
             }
         }
         .searchable(text: $searchText, prompt: Text(L10n.tr("task.search.prompt")))
-        .onChange(of: kindFilter) { _, newFilter in
-            if let selectedTask, !newFilter.includes(selectedTask) {
-                self.selectedTask = nil
-            }
+        .onChange(of: selectedTask.map { selected in
+            kindFilter.includes(selected, search: searchText)
+        }, initial: true) { _, isVisible in
+            if isVisible == false { selectedTask = nil }
         }
     }
 
@@ -201,8 +210,7 @@ struct TaskListView: View {
         .pointerCursor()
         .contextMenu {
             Button(L10n.tr("task.detail.edit"), systemImage: "pencil") {
-                EditorState.shared.openEdit(task)
-                openWindow(id: "editor")
+                if EditorState.shared.openEdit(task) { openWindow(id: "editor") }
             }
             if scheduler.runningTaskIDs.contains(task.id) || executor.serviceRestartDates[task.id] != nil {
                 Button(L10n.tr("task.detail.stop"), systemImage: "stop.fill") {
@@ -227,7 +235,7 @@ struct TaskListView: View {
             }
             Divider()
             Button(L10n.tr("task.duplicate"), systemImage: "doc.on.doc") {
-                duplicateTask(task)
+                duplicateTask(task, in: modelContext)
             }
             if let filePath = task.scriptFilePath, !filePath.isEmpty {
                 Button(L10n.tr("task.reveal_script"), systemImage: "folder") {
@@ -246,65 +254,66 @@ struct TaskListView: View {
             }
         }
     }
+}
 
-    private func duplicateTask(_ task: ScheduledTask) {
-        let copy = ScheduledTask(
-            name: L10n.tr("task.duplicate.name", task.name),
-            scriptBody: task.scriptBody,
-            shell: task.shell,
-            scheduledDate: task.scheduledDate,
-            repeatType: task.repeatType,
-            endRepeatType: task.endRepeatType,
-            endRepeatDate: task.endRepeatDate,
-            endRepeatCount: task.endRepeatCount,
-            isEnabled: false,
-            workingDirectory: task.workingDirectory,
-            timeoutSeconds: task.timeoutSeconds,
-            notifyOnSuccess: task.notifyOnSuccess,
-            notifyOnFailure: task.notifyOnFailure
-        )
-        copy.scriptFilePath = task.scriptFilePath
-        copy.scheduleType = task.scheduleType
-        copy.cronExpression = task.cronExpression
-        copy.intervalSeconds = task.intervalSeconds
-        copy.jitterSeconds = task.jitterSeconds
-        copy.preRunCommand = task.preRunCommand
-        copy.customIntervalValue = task.customIntervalValue
-        copy.customIntervalUnit = task.customIntervalUnit
-        copy.additionalTimesJSON = task.additionalTimesJSON
-        copy.timeZoneIdentifier = task.timeZoneIdentifier
-        copy.scheduleAnchorTimeZoneIdentifier = task.scheduleAnchorTimeZoneIdentifier
-        copy.hasDate = task.hasDate
-        copy.hasTime = task.hasTime
-        copy.environmentVariablesJSON = task.environmentVariablesJSON
-        copy.runMissedExecution = task.runMissedExecution
-        copy.runOnLaunch = task.runOnLaunch
-        copy.notifyOnAction = task.notifyOnAction
-        copy.notifyOnlyWhenOutput = task.notifyOnlyWhenOutput
-        copy.notificationTemplateEnabled = task.notificationTemplateEnabled
-        copy.notificationTemplate = task.notificationTemplate
-        copy.strongReminder = task.strongReminder
-        copy.ignoreExitCode = task.ignoreExitCode
-        copy.isManualOnly = task.isManualOnly
-        copy.isBackgroundService = task.isBackgroundService
-        copy.serviceAutoStart = task.serviceAutoStart
-        copy.serviceRestartPolicyRaw = task.serviceRestartPolicyRaw
-        copy.serviceRestartDelaySeconds = task.serviceRestartDelaySeconds
-        copy.serviceLogEnabled = task.serviceLogEnabled
-        // A duplicate must not write into the original service's custom log.
-        copy.serviceLogPath = nil
-        copy.serviceLogMaxSizeMB = task.serviceLogMaxSizeMB
-        copy.serviceLogRotationCount = task.serviceLogRotationCount
-        modelContext.insert(copy)
-        do {
-            try modelContext.save()
-            selectedTask = copy
-        } catch {
-            modelContext.delete(copy)
-            presentErrorAlert(titleKey: "error.save_failed.title",
-                              messageKey: "error.save_failed.message",
-                              error: error)
-        }
+@MainActor
+func duplicateTask(_ task: ScheduledTask, in modelContext: ModelContext) {
+    let copy = ScheduledTask(
+        name: L10n.tr("task.duplicate.name", task.name),
+        scriptBody: task.scriptBody,
+        shell: task.shell,
+        scheduledDate: task.scheduledDate,
+        repeatType: task.repeatType,
+        endRepeatType: task.endRepeatType,
+        endRepeatDate: task.endRepeatDate,
+        endRepeatCount: task.endRepeatCount,
+        isEnabled: false,
+        workingDirectory: task.workingDirectory,
+        timeoutSeconds: task.timeoutSeconds,
+        notifyOnSuccess: task.notifyOnSuccess,
+        notifyOnFailure: task.notifyOnFailure
+    )
+    copy.scriptFilePath = task.scriptFilePath
+    copy.scheduleType = task.scheduleType
+    copy.cronExpression = task.cronExpression
+    copy.intervalSeconds = task.intervalSeconds
+    copy.jitterSeconds = task.jitterSeconds
+    copy.preRunCommand = task.preRunCommand
+    copy.customIntervalValue = task.customIntervalValue
+    copy.customIntervalUnit = task.customIntervalUnit
+    copy.additionalTimesJSON = task.additionalTimesJSON
+    copy.timeZoneIdentifier = task.timeZoneIdentifier
+    copy.scheduleAnchorTimeZoneIdentifier = task.scheduleAnchorTimeZoneIdentifier
+    copy.hasDate = task.hasDate
+    copy.hasTime = task.hasTime
+    copy.environmentVariablesJSON = task.environmentVariablesJSON
+    copy.runMissedExecution = task.runMissedExecution
+    copy.runOnLaunch = task.runOnLaunch
+    copy.notifyOnAction = task.notifyOnAction
+    copy.notifyOnlyWhenOutput = task.notifyOnlyWhenOutput
+    copy.notificationTemplateEnabled = task.notificationTemplateEnabled
+    copy.notificationTemplate = task.notificationTemplate
+    copy.strongReminder = task.strongReminder
+    copy.ignoreExitCode = task.ignoreExitCode
+    copy.isManualOnly = task.isManualOnly
+    copy.isBackgroundService = task.isBackgroundService
+    copy.serviceAutoStart = task.serviceAutoStart
+    copy.serviceRestartPolicyRaw = task.serviceRestartPolicyRaw
+    copy.serviceRestartDelaySeconds = task.serviceRestartDelaySeconds
+    copy.serviceLogEnabled = task.serviceLogEnabled
+    // A duplicate must not write into the original service's custom log.
+    copy.serviceLogPath = nil
+    copy.serviceLogMaxSizeMB = task.serviceLogMaxSizeMB
+    copy.serviceLogRotationCount = task.serviceLogRotationCount
+    modelContext.insert(copy)
+    do {
+        try modelContext.save()
+        TaskSelectionState.shared.selectedTask = copy
+    } catch {
+        modelContext.delete(copy)
+        presentErrorAlert(titleKey: "error.save_failed.title",
+                          messageKey: "error.save_failed.message",
+                          error: error)
     }
 }
 
@@ -399,6 +408,7 @@ struct TaskListRow: View {
             // `contentShape` so the tooltip covers the whole 18pt slot, not
             // just the glyph's own pixels — a 15pt icon is a small target.
             .contentShape(Rectangle())
+            .accessibilityLabel(statusHelpText)
             .help(statusHelpText)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -438,19 +448,20 @@ struct TaskListRow: View {
                     TimelineView(.periodic(from: .now, by: 60)) { ctx in
                         let d = task.lastRunAt ?? task.createdAt
                         let diff = ctx.date.timeIntervalSince(d)
-                        if diff >= 0 && diff < 60 {
-                            Text(L10n.tr("time.just_now"))
-                        } else {
-                            Text(Self.relativeFormatter.localizedString(for: d, relativeTo: ctx.date))
-                        }
+                        let relative = diff >= 0 && diff < 60
+                            ? L10n.tr("time.just_now")
+                            : Self.relativeFormatter.localizedString(for: d, relativeTo: ctx.date)
+                        Text(L10n.tr(task.lastRunAt == nil ? "task.created_relative" : "task.status.last_run", relative))
+                            .lineLimit(1)
                     }
                     .font(.caption2)
 
                 }
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
 
             if isRunning && !task.isBackgroundService {
                 ProgressView()

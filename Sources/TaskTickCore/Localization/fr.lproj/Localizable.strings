@@ -15,6 +15,12 @@
 "task.sort.ascending" = "Croissant";
 "task.sort.descending" = "Décroissant";
 "task.search.prompt" = "Rechercher des tâches...";
+"task.search.empty" = "Aucune tâche trouvée";
+"task.search.clear" = "Effacer la recherche";
+"task.filter.empty" = "Aucune tâche de ce type";
+"task.filter.show_all" = "Afficher toutes les tâches";
+"task.created_relative" = "Création : %@";
+"task.more" = "Autres actions";
 "task.empty.title" = "Aucune tâche";
 "task.empty.description" = "Cliquez sur + pour créer votre première tâche";
 "task.select.title" = "Sélectionnez une tâche";
@@ -65,6 +71,8 @@
 "editor.title.new" = "Nouvelle tâche";
 "editor.title.edit" = "Modifier la tâche";
 "editor.cancel" = "Annuler";
+"editor.discard.title" = "Ignorer les modifications non enregistrées ?";
+"editor.discard" = "Ignorer les modifications";
 "editor.save" = "Enregistrer";
 "editor.section.basic" = "Informations générales";
 "editor.name" = "Nom de la tâche";
@@ -156,7 +164,7 @@
 "schedule.run_on_launch.help" = "S'exécute même si aucune planification n'est définie";
 "schedule.trigger_section" = "Déclencheur";
 "schedule.manual_only" = "Déclenchement manuel uniquement";
-"schedule.manual_only.help" = "Ignore le planificateur — s'exécute uniquement via le clic droit ou la barre des menus";
+"schedule.manual_only.help" = "Cette tâche démarre uniquement sur demande, sans planification automatique.";
 "tasklist.section.scheduled" = "Planifiées";
 "tasklist.section.manual" = "Manuelles";
 "repeat.never" = "Jamais";
@@ -450,9 +458,9 @@
 /* Time */
 /* Background programs */
 "task.mode" = "Task Type";
-"task.mode.scheduled" = "Scheduled";
-"task.mode.manual" = "Manual";
-"task.mode.background" = "Background";
+"task.mode.scheduled" = "Planifiée";
+"task.mode.manual" = "Manuelle";
+"task.mode.background" = "Arrière-plan";
 "task.mode.scheduled.help" = "Run this command on a date, interval, or cron schedule.";
 "task.mode.background.help" = "Manage a long-running command with auto-start, restart supervision, and rotating output logs.";
 "schedule.background_service" = "Background Program";

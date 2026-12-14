@@ -165,8 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // "hide in menu bar" as the non-destructive escape hatch.
         switch presentQuitConfirmation() {
         case .quit:
-            return .terminateNow
+            return EditorState.shared.confirmDiscard() ? .terminateNow : .terminateCancel
         case .hide:
+            guard EditorState.shared.confirmDiscard() else { return .terminateCancel }
             for window in sender.windows where window.isVisible && window.canBecomeMain {
                 window.close()
             }

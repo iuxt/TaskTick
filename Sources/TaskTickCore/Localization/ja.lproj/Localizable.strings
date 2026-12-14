@@ -17,6 +17,12 @@
 "task.sort.ascending" = "昇順";
 "task.sort.descending" = "降順";
 "task.search.prompt" = "タスクを検索...";
+"task.search.empty" = "一致するタスクがありません";
+"task.search.clear" = "検索をクリア";
+"task.filter.empty" = "この種類のタスクはありません";
+"task.filter.show_all" = "すべてのタスクを表示";
+"task.created_relative" = "作成日時：%@";
+"task.more" = "その他の操作";
 "task.empty.title" = "タスクがありません";
 "task.empty.description" = "＋をクリックして最初のタスクを作成しましょう";
 "task.select.title" = "タスクを選択";
@@ -73,6 +79,8 @@
 "editor.title.new" = "新規タスク";
 "editor.title.edit" = "タスクを編集";
 "editor.cancel" = "キャンセル";
+"editor.discard.title" = "未保存の変更を破棄しますか？";
+"editor.discard" = "変更を破棄";
 "editor.save" = "保存";
 "editor.section.basic" = "基本情報";
 "editor.name" = "タスク名";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "スケジュール設定の有無に関わらず実行されます";
 "schedule.trigger_section" = "トリガー";
 "schedule.manual_only" = "手動トリガーのみ";
-"schedule.manual_only.help" = "スケジューラには登録されず、右クリックまたはメニューバーからのみ実行されます";
+"schedule.manual_only.help" = "手動で開始したときのみ実行されます。自動実行はありません。";
 "tasklist.section.scheduled" = "スケジュール";
 "tasklist.section.manual" = "手動";
 
@@ -496,9 +504,9 @@
 /* Time */
 /* Background programs */
 "task.mode" = "Task Type";
-"task.mode.scheduled" = "Scheduled";
-"task.mode.manual" = "Manual";
-"task.mode.background" = "Background";
+"task.mode.scheduled" = "スケジュール";
+"task.mode.manual" = "手動";
+"task.mode.background" = "バックグラウンド";
 "task.mode.scheduled.help" = "Run this command on a date, interval, or cron schedule.";
 "task.mode.background.help" = "Manage a long-running command with auto-start, restart supervision, and rotating output logs.";
 "schedule.background_service" = "Background Program";

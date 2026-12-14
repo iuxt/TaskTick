@@ -17,6 +17,12 @@
 "task.sort.ascending" = "Ascending";
 "task.sort.descending" = "Descending";
 "task.search.prompt" = "Search tasks...";
+"task.search.empty" = "No matching tasks";
+"task.search.clear" = "Clear search";
+"task.filter.empty" = "No tasks of this type";
+"task.filter.show_all" = "Show all tasks";
+"task.created_relative" = "Created %@";
+"task.more" = "More actions";
 "task.empty.title" = "No Tasks Yet";
 "task.empty.description" = "Click + to create your first task";
 "task.select.title" = "Select a Task";
@@ -73,6 +79,8 @@
 "editor.title.new" = "New Task";
 "editor.title.edit" = "Edit Task";
 "editor.cancel" = "Cancel";
+"editor.discard.title" = "Discard unsaved changes?";
+"editor.discard" = "Discard changes";
 "editor.save" = "Save";
 "editor.section.basic" = "Basic Info";
 "editor.name" = "Task Name";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "Runs whether or not a schedule is set";
 "schedule.trigger_section" = "Trigger";
 "schedule.manual_only" = "Manual trigger only";
-"schedule.manual_only.help" = "Skip the scheduler — runs only via right-click or menu bar";
+"schedule.manual_only.help" = "Runs only when you start it manually. It has no automatic schedule.";
 "tasklist.section.scheduled" = "Scheduled";
 "tasklist.section.manual" = "Manual";
 

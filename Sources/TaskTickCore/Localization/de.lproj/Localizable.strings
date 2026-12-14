@@ -17,6 +17,12 @@
 "task.sort.ascending" = "Aufsteigend";
 "task.sort.descending" = "Absteigend";
 "task.search.prompt" = "Aufgaben suchen...";
+"task.search.empty" = "Keine passenden Aufgaben";
+"task.search.clear" = "Suche löschen";
+"task.filter.empty" = "Keine Aufgaben dieses Typs";
+"task.filter.show_all" = "Alle Aufgaben anzeigen";
+"task.created_relative" = "Erstellt %@";
+"task.more" = "Weitere Aktionen";
 "task.empty.title" = "Noch keine Aufgaben";
 "task.empty.description" = "Klicke auf +, um deine erste Aufgabe zu erstellen";
 "task.select.title" = "Aufgabe auswählen";
@@ -73,6 +79,8 @@
 "editor.title.new" = "Neue Aufgabe";
 "editor.title.edit" = "Aufgabe bearbeiten";
 "editor.cancel" = "Abbrechen";
+"editor.discard.title" = "Ungesicherte Änderungen verwerfen?";
+"editor.discard" = "Änderungen verwerfen";
 "editor.save" = "Speichern";
 "editor.section.basic" = "Grundinformationen";
 "editor.name" = "Aufgabenname";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "Wird ausgeführt, unabhängig davon, ob ein Zeitplan festgelegt ist";
 "schedule.trigger_section" = "Auslöser";
 "schedule.manual_only" = "Nur manueller Auslöser";
-"schedule.manual_only.help" = "Umgeht den Planer — wird nur per Rechtsklick oder über die Menüleiste ausgeführt";
+"schedule.manual_only.help" = "Wird nur manuell gestartet und hat keinen automatischen Zeitplan.";
 "tasklist.section.scheduled" = "Geplant";
 "tasklist.section.manual" = "Manuell";
 
@@ -496,9 +504,9 @@
 /* Time */
 /* Background programs */
 "task.mode" = "Task Type";
-"task.mode.scheduled" = "Scheduled";
-"task.mode.manual" = "Manual";
-"task.mode.background" = "Background";
+"task.mode.scheduled" = "Geplant";
+"task.mode.manual" = "Manuell";
+"task.mode.background" = "Hintergrund";
 "task.mode.scheduled.help" = "Run this command on a date, interval, or cron schedule.";
 "task.mode.background.help" = "Manage a long-running command with auto-start, restart supervision, and rotating output logs.";
 "schedule.background_service" = "Background Program";

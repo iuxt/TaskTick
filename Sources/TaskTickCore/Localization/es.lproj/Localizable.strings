@@ -17,6 +17,12 @@
 "task.sort.ascending" = "Ascendente";
 "task.sort.descending" = "Descendente";
 "task.search.prompt" = "Buscar tareas...";
+"task.search.empty" = "No hay tareas coincidentes";
+"task.search.clear" = "Borrar búsqueda";
+"task.filter.empty" = "No hay tareas de este tipo";
+"task.filter.show_all" = "Mostrar todas las tareas";
+"task.created_relative" = "Creada %@";
+"task.more" = "Más acciones";
 "task.empty.title" = "No hay tareas";
 "task.empty.description" = "Haz clic en + para crear tu primera tarea";
 "task.select.title" = "Selecciona una tarea";
@@ -73,6 +79,8 @@
 "editor.title.new" = "Nueva tarea";
 "editor.title.edit" = "Editar tarea";
 "editor.cancel" = "Cancelar";
+"editor.discard.title" = "¿Descartar los cambios sin guardar?";
+"editor.discard" = "Descartar cambios";
 "editor.save" = "Guardar";
 "editor.section.basic" = "Información básica";
 "editor.name" = "Nombre de la tarea";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "Se ejecuta exista o no una programación";
 "schedule.trigger_section" = "Activación";
 "schedule.manual_only" = "Solo activación manual";
-"schedule.manual_only.help" = "Omite el programador — solo se ejecuta desde el menú contextual o la barra de menú";
+"schedule.manual_only.help" = "Solo se ejecuta cuando la inicias manualmente, sin programación automática.";
 "tasklist.section.scheduled" = "Programadas";
 "tasklist.section.manual" = "Manuales";
 
@@ -496,9 +504,9 @@
 /* Time */
 /* Background programs */
 "task.mode" = "Task Type";
-"task.mode.scheduled" = "Scheduled";
+"task.mode.scheduled" = "Programada";
 "task.mode.manual" = "Manual";
-"task.mode.background" = "Background";
+"task.mode.background" = "En segundo plano";
 "task.mode.scheduled.help" = "Run this command on a date, interval, or cron schedule.";
 "task.mode.background.help" = "Manage a long-running command with auto-start, restart supervision, and rotating output logs.";
 "schedule.background_service" = "Background Program";

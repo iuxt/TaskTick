@@ -27,12 +27,16 @@ struct StatusBadge: View {
             Image(systemName: status.iconName)
                 .font(.caption2)
                 .scaleEffect(status.iconScale)
+                .accessibilityHidden(true)
             if !compact {
                 Text(status.displayName)
                     .font(.caption)
                     .fontWeight(.medium)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.displayName)
+        .help(status.displayName)
         .foregroundStyle(color)
         .padding(.horizontal, compact ? 6 : 8)
         .padding(.vertical, 3)

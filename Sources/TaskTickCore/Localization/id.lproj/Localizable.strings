@@ -17,6 +17,12 @@
 "task.sort.ascending" = "Menaik";
 "task.sort.descending" = "Menurun";
 "task.search.prompt" = "Cari tugas...";
+"task.search.empty" = "Tidak ada tugas yang cocok";
+"task.search.clear" = "Hapus pencarian";
+"task.filter.empty" = "Belum ada tugas jenis ini";
+"task.filter.show_all" = "Tampilkan semua tugas";
+"task.created_relative" = "Dibuat %@";
+"task.more" = "Tindakan lainnya";
 "task.empty.title" = "Belum Ada Tugas";
 "task.empty.description" = "Klik + untuk membuat tugas pertama Anda";
 "task.select.title" = "Pilih Tugas";
@@ -73,6 +79,8 @@
 "editor.title.new" = "Tugas Baru";
 "editor.title.edit" = "Edit Tugas";
 "editor.cancel" = "Batal";
+"editor.discard.title" = "Buang perubahan yang belum disimpan?";
+"editor.discard" = "Buang perubahan";
 "editor.save" = "Simpan";
 "editor.section.basic" = "Info Dasar";
 "editor.name" = "Nama Tugas";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "Berjalan terlepas dari ada atau tidaknya jadwal yang diatur";
 "schedule.trigger_section" = "Pemicu";
 "schedule.manual_only" = "Hanya pemicu manual";
-"schedule.manual_only.help" = "Lewati penjadwal — hanya dijalankan via klik kanan atau bilah menu";
+"schedule.manual_only.help" = "Hanya berjalan saat dimulai secara manual, tanpa jadwal otomatis.";
 "tasklist.section.scheduled" = "Terjadwal";
 "tasklist.section.manual" = "Manual";
 
@@ -496,9 +504,9 @@
 /* Time */
 /* Background programs */
 "task.mode" = "Task Type";
-"task.mode.scheduled" = "Scheduled";
+"task.mode.scheduled" = "Terjadwal";
 "task.mode.manual" = "Manual";
-"task.mode.background" = "Background";
+"task.mode.background" = "Latar belakang";
 "task.mode.scheduled.help" = "Run this command on a date, interval, or cron schedule.";
 "task.mode.background.help" = "Manage a long-running command with auto-start, restart supervision, and rotating output logs.";
 "schedule.background_service" = "Background Program";

@@ -17,6 +17,8 @@ enum ScriptSource: String, CaseIterable {
 
 struct TaskEditorView: View {
     @Environment(\.modelContext) private var modelContext
+    // Re-render translations without replacing the view (and losing its draft).
+    @ObservedObject private var languageManager = LanguageManager.shared
     @ObservedObject private var editorState = EditorState.shared
 
     var task: ScheduledTask? { editorState.taskToEdit }
@@ -97,20 +99,76 @@ struct TaskEditorView: View {
     @State private var isValidating = false
     @State private var validationResult: ScriptValidationResult?
 
-    var isEditing: Bool { task != nil }
+    @State private var validationTask: Task<Void, Never>?
+    @State private var initialDraft: Draft?
 
-    var canSave: Bool {
-        let hasName = !name.trimmingCharacters(in: .whitespaces).isEmpty
-        let hasScript: Bool
-        switch scriptSource {
-        case .inline:
-            hasScript = !scriptBody.trimmingCharacters(in: .whitespaces).isEmpty
-        case .file:
-            hasScript = fileExistsAtScriptPath
-        }
-        let hasValidCron = !useCron || (try? CronExpression(parsing: cronExpression)) != nil
-        return hasName && hasScript && hasValidCron
+    private struct ScriptInput: Equatable {
+        let source: ScriptSource
+        let body, path, preRun, shell: String
     }
+
+    private var scriptInput: ScriptInput {
+        ScriptInput(source: scriptSource, body: scriptBody, path: scriptFilePath,
+                    preRun: preRunCommand, shell: shell)
+    }
+
+    // Compare only editable values. Visiting another tab or validating a script
+    // should never require a discard confirmation.
+    private struct Draft: Equatable {
+        let name: String
+        let enabled: Bool
+        let script: ScriptInput
+        let schedule: TaskScheduleConfiguration
+        let directory: String
+        let timeout: Int
+        let autoStart: Bool
+        let restartPolicy: ServiceRestartPolicy
+        let restartDelay: Int
+        let logging: Bool
+        let logPath: String
+        let logSize, rotations: Int
+        let onSuccess, onFailure, onAction, onlyWithOutput, useTemplate: Bool
+        let template: String
+        let reminder, ignoreExitCode: Bool
+    }
+
+    private var draft: Draft {
+        Draft(name: name, enabled: isEnabled, script: scriptInput, schedule: scheduleConfiguration,
+              directory: workingDirectory, timeout: timeoutSeconds, autoStart: serviceAutoStart,
+              restartPolicy: serviceRestartPolicy, restartDelay: serviceRestartDelaySeconds,
+              logging: serviceLogEnabled, logPath: serviceLogPath, logSize: serviceLogMaxSizeMB,
+              rotations: serviceLogRotationCount, onSuccess: notifyOnSuccess, onFailure: notifyOnFailure,
+              onAction: notifyOnAction, onlyWithOutput: notifyOnlyWhenOutput, useTemplate: notificationTemplateEnabled,
+              template: notificationTemplate, reminder: strongReminder, ignoreExitCode: ignoreExitCode)
+    }
+
+    private var hasChanges: Bool { initialDraft.map { $0 != draft } ?? false }
+
+    nonisolated static func hasCommand(_ body: String) -> Bool {
+        body.split(whereSeparator: \.isNewline).contains { line in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            return !text.isEmpty && !text.hasPrefix("#")
+        }
+    }
+
+    private var missingField: (tab: Int, prompt: String)? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return (0, L10n.tr("editor.name.placeholder"))
+        }
+        switch scriptSource {
+        case .inline where !Self.hasCommand(scriptBody):
+            return (1, L10n.tr("editor.script.placeholder"))
+        case .file where !fileExistsAtScriptPath:
+            return (1, L10n.tr("editor.script.choose_file"))
+        default: break
+        }
+        if !isManualOnly && useCron && (try? CronExpression(parsing: cronExpression)) == nil {
+            return (2, L10n.tr("cron.cannot_compute"))
+        }
+        return nil
+    }
+
+    private var canSave: Bool { missingField == nil }
 
     /// Selection surface for the repeat picker: the 16 RepeatType cases plus
     /// the cron-expression mode, which lives outside the enum (model-side it
@@ -149,7 +207,19 @@ struct TaskEditorView: View {
         )
     }
 
+    @ViewBuilder
     var body: some View {
+        if #available(macOS 15.0, *) {
+            editorContent.dismissalConfirmationDialog(L10n.tr("editor.discard.title"), shouldPresent: hasChanges) {
+                Button(L10n.tr("editor.discard"), role: .destructive) { closeWindow() }
+                Button(L10n.tr("editor.cancel"), role: .cancel) {}
+            }
+        } else {
+            editorContent
+        }
+    }
+
+    private var editorContent: some View {
         TabView(selection: $selectedTab) {
             basicTab
                 .tabItem { Label(L10n.tr("editor.tab.basic"), systemImage: "square.and.pencil") }
@@ -177,18 +247,22 @@ struct TaskEditorView: View {
                 .tabItem { Label(L10n.tr("editor.tab.notification"), systemImage: "bell") }
                 .tag(isBackgroundService ? 3 : 4)
         }
-        // Wide enough that the macOS 15+ toolbar-style tab bar fits up to five
-        // tabs even in German (longest labels) instead of collapsing into the
-        // "»" overflow menu (issue #39 item 1).
-        .frame(width: 720)
-        .fixedSize(horizontal: true, vertical: true)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 Divider()
                 HStack {
+                    if let missingField {
+                        Button {
+                            selectedTab = missingField.tab
+                        } label: {
+                            Label(missingField.prompt, systemImage: "arrow.up.forward.circle")
+                        }
+                        .buttonStyle(.link)
+                        .lineLimit(2)
+                    }
                     Spacer()
                     Button(L10n.tr("editor.cancel")) {
-                        closeWindow()
+                        if editorState.confirmDiscard() { closeWindow() }
                     }
                     .keyboardShortcut(.cancelAction)
                     .pointerCursor()
@@ -204,7 +278,17 @@ struct TaskEditorView: View {
                 .padding(.vertical, 12)
             }
         }
+        // Include the footer in the fixed content height. Each grouped form scrolls independently.
+        .frame(width: 720, height: 570)
         .onAppear { loadTask() }
+        .onChange(of: hasChanges) { _, dirty in
+            editorState.hasUnsavedChanges = dirty
+        }
+        .onChange(of: scriptInput) { _, _ in resetValidation() }
+        .onDisappear {
+            resetValidation()
+            if editorState.isPresented { editorState.close() }
+        }
         .onChange(of: editorState.openTrigger) { _, _ in
             loadTask()
         }
@@ -225,6 +309,26 @@ struct TaskEditorView: View {
     }
 
     // MARK: - Basic Tab
+
+    private func summaryLink(_ label: String, icon: String, value: String, tab: Int) -> some View {
+        Button {
+            selectedTab = tab
+        } label: {
+            HStack {
+                Label(L10n.tr(label), systemImage: icon)
+                Spacer()
+                Text(value)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
     private var basicTab: some View {
         Form {
@@ -248,6 +352,21 @@ struct TaskEditorView: View {
                 }
             }
 
+            Section {
+                summaryLink("editor.tab.script", icon: "terminal",
+                            value: scriptSource == .inline ? scriptSource.label :
+                                (scriptFilePath.isEmpty ? L10n.tr("editor.script.no_file") : scriptFilePath),
+                            tab: 1)
+                if !isBackgroundService {
+                    summaryLink("schedule.trigger_section", icon: isManualOnly ? "hand.tap" : "calendar.badge.clock",
+                                value: L10n.tr(isManualOnly ? "task.mode.manual" : "task.mode.scheduled"), tab: 2)
+                    if !isManualOnly && isEnabled, let next = previewNextRun() {
+                        summaryLink("task.detail.next_run", icon: "clock.arrow.circlepath",
+                                    value: next.formatted(date: .abbreviated, time: .standard), tab: 2)
+                    }
+                }
+                summaryLink("editor.shell", icon: "gearshape", value: shell, tab: isBackgroundService ? 2 : 3)
+            }
         }
         .formStyle(.grouped)
     }
@@ -286,29 +405,25 @@ struct TaskEditorView: View {
 
             if !useCron {
             Section {
-                Toggle(isOn: $hasDate) {
+                HStack {
                     Label(L10n.tr("schedule.date"), systemImage: "calendar")
-                }
-
-                if hasDate {
-                    HStack {
-                        Spacer()
-                        DatePicker("", selection: $scheduledDate, displayedComponents: .date)
+                    Spacer()
+                    if hasDate {
+                        DatePicker(L10n.tr("schedule.date"), selection: $scheduledDate, displayedComponents: .date)
                             .datePickerStyle(.stepperField)
                             .labelsHidden()
                     }
+                    Toggle(L10n.tr("schedule.date"), isOn: $hasDate).labelsHidden()
                 }
 
-                Toggle(isOn: $hasTime) {
+                HStack {
                     Label(L10n.tr("schedule.time"), systemImage: "clock")
-                }
-
-                if hasTime {
-                    if repeatType.supportsAdditionalTimes {
+                        .fixedSize()
+                    if hasTime && repeatType.supportsAdditionalTimes {
                         // Day-aligned repeat → render the full chip-flow with
                         // main + extras + ⊕. Editing a time never reorders.
                         ChipFlow(spacing: 12, lineSpacing: 10, alignment: .trailing) {
-                            DatePicker("", selection: $scheduledDate, displayedComponents: .hourAndMinute)
+                            DatePicker(L10n.tr("schedule.time"), selection: $scheduledDate, displayedComponents: .hourAndMinute)
                                 .datePickerStyle(.stepperField)
                                 .labelsHidden()
 
@@ -352,16 +467,14 @@ struct TaskEditorView: View {
                         }
                         .padding(.vertical, 4)
                     } else {
-                        // Repeat type doesn't support multiple times — show
-                        // only the main picker, right-aligned. Any extras the
-                        // user previously configured stay in state and reappear
-                        // if they switch back to a supported repeat type.
-                        HStack {
-                            Spacer()
-                            DatePicker("", selection: $scheduledDate, displayedComponents: .hourAndMinute)
+                        Spacer()
+                        if hasTime {
+                            DatePicker(L10n.tr("schedule.time"), selection: $scheduledDate, displayedComponents: .hourAndMinute)
+                                .datePickerStyle(.stepperField)
                                 .labelsHidden()
                         }
                     }
+                    Toggle(L10n.tr("schedule.time"), isOn: $hasTime).labelsHidden()
                 }
 
                 TimeZonePickerRow(selection: $timeZoneID, onUserChange: timeZoneChanged)
@@ -582,7 +695,7 @@ struct TaskEditorView: View {
     private var scriptSettingsTab: some View {
         Form {
             Section(L10n.tr("editor.section.script")) {
-                Picker(L10n.tr("editor.shell"), selection: $shell) {
+                Picker(L10n.tr("editor.shell"), selection: shellSelection) {
                     ForEach(AvailableShells.load(including: shell), id: \.self) { s in
                         Text(s).tag(s)
                     }
@@ -746,21 +859,20 @@ struct TaskEditorView: View {
             }
         }
         .formStyle(.grouped)
-        .onChange(of: shell) { _, newShell in
-            if scriptSource == .inline {
-                let newShebang = "#!\(newShell)"
-                if scriptBody.hasPrefix("#!") {
-                    // Replace existing shebang line
-                    if let firstNewline = scriptBody.firstIndex(of: "\n") {
-                        scriptBody = newShebang + scriptBody[firstNewline...]
-                    } else {
-                        scriptBody = newShebang + "\n"
-                    }
-                } else if scriptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    scriptBody = newShebang + "\n"
-                }
+    }
+
+    private var shellSelection: Binding<String> {
+        Binding(get: { shell }, set: { newShell in
+            let previous = "#!\(shell)"
+            shell = newShell
+            guard scriptSource == .inline else { return }
+            // Only update the generated line, preserving user-supplied interpreters.
+            if scriptBody == previous || scriptBody.hasPrefix(previous + "\n") {
+                scriptBody = "#!\(newShell)" + scriptBody.dropFirst(previous.count)
+            } else if scriptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                scriptBody = "#!\(newShell)\n"
             }
-        }
+        })
     }
 
     // MARK: - Script Validation
@@ -775,10 +887,17 @@ struct TaskEditorView: View {
         let hasPreRun = !preRunCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         switch scriptSource {
         case .inline:
-            return hasPreRun || !scriptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return hasPreRun || Self.hasCommand(scriptBody)
         case .file:
             return hasPreRun || fileExistsAtScriptPath
         }
+    }
+
+    private func resetValidation() {
+        validationTask?.cancel()
+        validationTask = nil
+        validationResult = nil
+        isValidating = false
     }
 
     /// Validation lives entirely in `ScriptValidator` — this screen used to carry its
@@ -795,7 +914,7 @@ struct TaskEditorView: View {
         let pre = preRunCommand
         let selectedShell = shell
 
-        Task {
+        validationTask = Task {
             let body: String
             if source == .file {
                 body = await Task.detached(priority: .userInitiated) {
@@ -807,7 +926,9 @@ struct TaskEditorView: View {
             let result = await ScriptValidator.validate(
                 scriptBody: body, preRun: pre, uiShell: selectedShell
             )
+            guard !Task.isCancelled else { return }
             validationResult = result
+            validationTask = nil
             isValidating = false
         }
     }
@@ -931,17 +1052,27 @@ struct TaskEditorView: View {
         }
     }
 
+    nonisolated static func defaultTimeout(in defaults: UserDefaults) -> Int {
+        // Settings writes an integer, while launch arguments provide strings.
+        defaults.string(forKey: "defaultTimeout").flatMap(Int.init) ?? 300
+    }
+
     private func loadTask() {
         let trigger = editorState.openTrigger
         guard trigger != loadedTrigger else { return }
         loadedTrigger = trigger
         newTaskID = UUID()
+        resetValidation()
+        defer {
+            initialDraft = draft
+            editorState.hasUnsavedChanges = false
+        }
 
         // Reset to defaults for new task
         name = ""
         isEnabled = true
         isBackgroundService = editorState.creationKind == .background
-        isManualOnly = isBackgroundService
+        isManualOnly = isBackgroundService || editorState.creationKind == .manual
         serviceAutoStart = true
         serviceRestartPolicy = .onFailure
         serviceRestartDelaySeconds = 3
@@ -963,14 +1094,15 @@ struct TaskEditorView: View {
         cronExpression = "*/5 * * * *"
         jitterSeconds = 0
         timeZoneID = nil
-        shell = "/bin/zsh"
-        scriptBody = "#!/bin/zsh\n"
+        let defaults = UserDefaults.standard
+        shell = defaults.string(forKey: "defaultShell") ?? "/bin/zsh"
+        scriptBody = "#!\(shell)\n"
         scriptSource = .inline
         scriptFilePath = ""
         preRunCommand = ""
         preRunEnabled = false
         workingDirectory = ""
-        timeoutSeconds = isBackgroundService ? -1 : 300
+        timeoutSeconds = isBackgroundService ? -1 : Self.defaultTimeout(in: defaults)
         runMissedExecution = false
         runOnLaunch = false
         notifyOnSuccess = true

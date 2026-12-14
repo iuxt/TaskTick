@@ -39,31 +39,37 @@ struct TaskDetailView: View {
             Divider()
                 .padding(.horizontal)
 
-            ScrollView {
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 16) {
-                        scheduleCard
-                        scriptCard
-                        if !task.isManualOnly || (task.isBackgroundService ? task.serviceLogEnabled : streamManualToFile) {
-                            liveLogFileCard
+            GeometryReader { geometry in
+                let wide = geometry.size.width >= 680
+                let layout = wide
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    : AnyLayout(VStackLayout(spacing: 16))
+                ScrollView {
+                    layout {
+                        VStack(spacing: 16) {
+                            scheduleCard
+                            scriptCard
+                            if !task.isManualOnly || (task.isBackgroundService ? task.serviceLogEnabled : streamManualToFile) {
+                                liveLogFileCard
+                            }
                         }
-                    }
-                    .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity)
 
-                    VStack(spacing: 16) {
-                        if task.isBackgroundService {
-                            ServiceLiveOutputCard(task: task)
-                        } else {
-                            recentLogsCard
-                            lastOutputCard
+                        VStack(spacing: 16) {
+                            if task.isBackgroundService {
+                                ServiceLiveOutputCard(task: task)
+                            } else {
+                                recentLogsCard
+                                lastOutputCard
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    .frame(width: 300, alignment: .top)
+                    .padding(16)
                 }
-                .padding(.horizontal)
-                .padding(.vertical)
             }
         }
+        .frame(minWidth: 380)
         .onAppear {
             loadFileContent()
             startFileWatcher()
@@ -102,6 +108,7 @@ struct TaskDetailView: View {
                 let deletedRotationCount = task.serviceLogRotationCount
                 let deletedExecutionFilePaths = task.executionLogs.compactMap(\.outputFilePath)
                 ScriptExecutor.shared.cancel(taskId: task.id)
+                if TaskSelectionState.shared.selectedTask == task { TaskSelectionState.shared.selectedTask = nil }
                 modelContext.delete(task)
                 do {
                     try modelContext.save()
@@ -126,111 +133,89 @@ struct TaskDetailView: View {
     // MARK: - Header
 
     private var headerSection: some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .top, spacing: 16) {
-                // Task icon
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(task.isEnabled ? Color.accentColor.gradient : Color.gray.opacity(0.2).gradient)
-                    .frame(width: 48, height: 48)
-                    .overlay {
-                        Image(systemName: "terminal")
-                            .font(.title3)
-                            .foregroundStyle(task.isEnabled ? .white : .secondary)
+        HStack(spacing: 12) {
+            Image(systemName: task.isBackgroundService ? "terminal" : (task.isManualOnly ? "hand.tap" : "calendar.badge.clock"))
+                .font(.title2)
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 11))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(task.name)
+                    .font(.title2.bold())
+                    .lineLimit(2)
+                    .help(task.name)
+                HStack(spacing: 6) {
+                    if task.isBackgroundService {
+                        Text(L10n.tr(isWaitingForRestart ? "service.waiting_restart" : (isRunning ? "status.running" : "service.stopped")))
+                            .foregroundStyle(isWaitingForRestart ? Color.orange : (isRunning ? Color.green : Color.secondary))
+                    } else {
+                        Text(L10n.tr(task.isEnabled ? "task.status.enabled" : "task.status.disabled"))
                     }
+                    Text("·")
+                    Text(task.scheduleDescription)
+                        .lineLimit(2)
+                        .help(task.scheduleDescription)
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(task.name)
-                        .font(.title2)
-                        .fontWeight(.bold)
+            headerActions.fixedSize()
+        }
+        .padding(.horizontal, 16)
+    }
 
-                    HStack(spacing: 12) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(isWaitingForRestart ? .orange : ((task.isBackgroundService ? isRunning : task.isEnabled) ? .green : .gray.opacity(0.4)))
-                                .frame(width: 8, height: 8)
-                            Text(task.isBackgroundService
-                                 ? L10n.tr(isWaitingForRestart ? "service.waiting_restart" : (isRunning ? "status.running" : "service.stopped"))
-                                 : L10n.tr(task.isEnabled ? "task.status.enabled" : "task.status.disabled"))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
+    private var headerActions: some View {
+        HStack(spacing: 8) {
+            if isRunning || isWaitingForRestart {
+                Button(L10n.tr("task.detail.stop"), systemImage: "stop.fill") {
+                    ScriptExecutor.shared.cancel(taskId: task.id)
+                    ActionToast.notify(.stopped(taskName: task.name), wantsBanner: task.notifyOnAction)
+                }
+                .tint(.red)
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button(L10n.tr("task.detail.run"), systemImage: "play.fill") {
+                    Task {
+                        _ = await ScriptExecutor.shared.execute(task: task, modelContext: modelContext)
+                    }
+                    ActionToast.notify(.started(taskName: task.name), wantsBanner: task.notifyOnAction)
+                }
+                .buttonStyle(.borderedProminent)
+            }
 
-                        Text("·")
-                            .foregroundStyle(.quaternary)
+            Button(L10n.tr("task.detail.edit"), systemImage: "pencil") {
+                if EditorState.shared.openEdit(task) { openWindow(id: "editor") }
+            }
 
-                        Text(task.scheduleDescription)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        Spacer()
-
-                        // Action buttons
-                        HStack(spacing: 8) {
-                            if task.isBackgroundService {
-                                ServiceAutoStartToggle(task: task)
-                                    .controlSize(.small)
-                            } else {
-                                Button {
-                                    toggleTaskEnabled(task, context: modelContext)
-                                } label: {
-                                    Label(
-                                        task.isEnabled ? L10n.tr("task.detail.disable") : L10n.tr("task.detail.enable"),
-                                        systemImage: task.isEnabled ? "pause.circle" : "play.circle"
-                                    )
-                                }
-                                .tint(task.isEnabled ? .orange : .green)
-                                .pointerCursor()
-                            }
-
-                            if isRunning || isWaitingForRestart {
-                                Button {
-                                    ScriptExecutor.shared.cancel(taskId: task.id)
-                                    ActionToast.notify(.stopped(taskName: task.name), wantsBanner: task.notifyOnAction)
-                                } label: {
-                                    Label(L10n.tr("task.detail.stop"), systemImage: "stop.fill")
-                                }
-                                .tint(.red)
-                                .pointerCursor()
-                            } else {
-                                Button {
-                                    Task {
-                                        _ = await ScriptExecutor.shared.execute(task: task, modelContext: modelContext)
-                                    }
-                                    ActionToast.notify(.started(taskName: task.name), wantsBanner: task.notifyOnAction)
-                                } label: {
-                                    Label(L10n.tr("task.detail.run"), systemImage: "play.fill")
-                                }
-                                .pointerCursor()
-                            }
-
-                            Button {
-                                EditorState.shared.openEdit(task)
-                                openWindow(id: "editor")
-                            } label: {
-                                Label(L10n.tr("task.detail.edit"), systemImage: "pencil")
-                            }
-                            .pointerCursor()
-
-                            Button {
-                                showingClearLogsAlert = true
-                            } label: {
-                                Label(L10n.tr("clear_logs.title"), systemImage: "trash.circle")
-                            }
-                            .pointerCursor()
-
-                            Button(role: .destructive) {
-                                showingDeleteAlert = true
-                            } label: {
-                                Label(L10n.tr("task.detail.delete"), systemImage: "trash")
-                            }
-                            .pointerCursor()
-                        }
-                        .controlSize(.regular)
+            Menu {
+                if task.isBackgroundService {
+                    ServiceAutoStartToggle(task: task)
+                } else {
+                    Button(L10n.tr(task.isEnabled ? "task.detail.disable" : "task.detail.enable"),
+                           systemImage: task.isEnabled ? "pause.circle" : "play.circle") {
+                        toggleTaskEnabled(task, context: modelContext)
                     }
                 }
+                Button(L10n.tr("task.duplicate"), systemImage: "doc.on.doc") {
+                    duplicateTask(task, in: modelContext)
+                }
+                Divider()
+                Button(L10n.tr("clear_logs.title"), systemImage: "trash.circle") {
+                    showingClearLogsAlert = true
+                }
+                Button(L10n.tr("task.detail.delete"), systemImage: "trash", role: .destructive) {
+                    showingDeleteAlert = true
+                }
+            } label: {
+                Label(L10n.tr("task.more"), systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
             }
+            .menuIndicator(.hidden)
+            .help(L10n.tr("task.more"))
         }
-        .padding(.horizontal)
     }
 
     // MARK: - Schedule Card
@@ -276,8 +261,12 @@ struct TaskDetailView: View {
                     // fire points (issue #34) into the same value — no separate
                     // "Extra times" row.
                     if let date = task.scheduledDate {
-                        detailRow(L10n.tr("schedule.date"), value: formatInTaskZone(date, task: task, date: .abbreviated, time: .omitted))
-                        detailRow(L10n.tr("schedule.time"), value: formattedTimesValue(task: task, mainDate: date))
+                        if task.hasDate {
+                            detailRow(L10n.tr("schedule.date"), value: formatInTaskZone(date, task: task, date: .abbreviated, time: .omitted))
+                        }
+                        if task.hasTime {
+                            detailRow(L10n.tr("schedule.time"), value: formattedTimesValue(task: task, mainDate: date))
+                        }
                     }
 
                     // Schedule interpreted in a non-system zone (issue #41) —
@@ -487,7 +476,7 @@ struct TaskDetailView: View {
                             .stroke(.separator, lineWidth: 0.5)
                     )
 
-                    HStack(spacing: 8) {
+                    ChipFlow(spacing: 8, lineSpacing: 6) {
                         Button {
                             NSWorkspace.shared.activateFileViewerSelecting([fileURL])
                         } label: {
@@ -666,21 +655,25 @@ struct TaskDetailView: View {
     // MARK: - Last Output Card
 
     /// `ExecutionLog` already caps stored output at 512 KB. Rendering that much
-    /// monospaced text in a 300pt column would stall the detail view on every
+    /// monospaced text in a narrow column would stall the detail view on every
     /// redraw, so the card previews the head of it and points at the log sheet
     /// for the rest.
     private static let lastOutputPreviewLimit = 4000
+
+    nonisolated static func outputSummary(_ log: ExecutionLog) -> String {
+        let out = log.stdout ?? ""
+        let err = log.stderr ?? ""
+        if (log.status == .failure || log.status == .timeout), ScriptExecutor.hasMeaningfulContent(err) {
+            return err
+        }
+        return ScriptExecutor.hasMeaningfulContent(out) ? out : err
+    }
 
     /// The newest run's captured output, right under the run list — answers
     /// "what did it print this time?" without a trip into the logs sheet.
     private var lastOutputCard: some View {
         let latest = recentLogs.first { $0.modelContext != nil }
-        // Prefer stdout, fall back to stderr — the same rule notifications use,
-        // so the card and the banner never disagree about "the output".
-        let raw: String = latest.map {
-            let out = $0.stdout ?? ""
-            return ScriptExecutor.hasMeaningfulContent(out) ? out : ($0.stderr ?? "")
-        } ?? ""
+        let raw = latest.map(Self.outputSummary) ?? ""
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let isTruncated = trimmed.count > Self.lastOutputPreviewLimit
         let preview = isTruncated ? String(trimmed.prefix(Self.lastOutputPreviewLimit)) : trimmed
@@ -692,7 +685,6 @@ struct TaskDetailView: View {
                         .font(.headline)
                     Spacer()
                     if let latest {
-                        StatusBadge(status: latest.status, compact: true)
                         TimelineView(.periodic(from: .now, by: 60)) { ctx in
                             Text(Self.timeAgo(latest.startedAt, now: ctx.date))
                         }
@@ -702,6 +694,14 @@ struct TaskDetailView: View {
                 }
 
                 if let latest {
+                    HStack {
+                        StatusBadge(status: latest.status)
+                        if let code = latest.exitCode {
+                            Text("\(L10n.tr("log.detail.exit_code")) \(code)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     if trimmed.isEmpty {
                         // A running job hasn't written its output yet — the log
                         // row is only filled in once the process exits.
@@ -712,14 +712,12 @@ struct TaskDetailView: View {
                             icon: latest.status == .running ? "hourglass" : "text.append"
                         )
                     } else {
-                        ScrollView {
-                            Text(preview)
-                                .font(.system(size: 11, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
+                        ViewThatFits(in: .vertical) {
+                            outputText(preview).fixedSize(horizontal: false, vertical: true)
+                            ScrollView { outputText(preview) }
                         }
-                        .frame(maxHeight: 220)
+                        .frame(maxHeight: 220, alignment: .top)
+                        .fixedSize(horizontal: false, vertical: true)
                         .background(
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(.black.opacity(0.04))
@@ -763,6 +761,14 @@ struct TaskDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func outputText(_ preview: String) -> some View {
+        Text(preview)
+            .font(.system(size: 12, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
     }
 
     private func outputPlaceholder(_ text: String, icon: String) -> some View {

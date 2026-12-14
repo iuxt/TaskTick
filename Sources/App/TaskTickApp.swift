@@ -132,10 +132,9 @@ struct TaskTickApp: App {
         // Editor window
         Window(EditorState.shared.taskToEdit != nil ? L10n.tr("editor.title.edit") : L10n.tr("editor.title.new"), id: "editor") {
             TaskEditorView()
-                .localized()
         }
         .modelContainer(sharedModelContainer)
-        .defaultSize(width: 720, height: 560)
+        .defaultSize(width: 720, height: 600)
         .windowResizability(.contentSize)
 
         #if DEBUG
@@ -169,8 +168,7 @@ struct TaskTickApp: App {
 
         CommandGroup(replacing: .newItem) {
             Button(L10n.tr("command.new_task")) {
-                EditorState.shared.openNew()
-                openWindow(id: "editor")
+                if EditorState.shared.openNew() { openWindow(id: "editor") }
             }
             .keyboardShortcut("n", modifiers: .command)
 

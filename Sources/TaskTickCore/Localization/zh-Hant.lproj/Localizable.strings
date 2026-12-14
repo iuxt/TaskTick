@@ -17,6 +17,12 @@
 "task.sort.ascending" = "升序";
 "task.sort.descending" = "降序";
 "task.search.prompt" = "搜尋任務...";
+"task.search.empty" = "找不到相符的工作";
+"task.search.clear" = "清除搜尋";
+"task.filter.empty" = "此類型下尚無工作";
+"task.filter.show_all" = "顯示所有工作";
+"task.created_relative" = "建立於%@";
+"task.more" = "更多操作";
 "task.empty.title" = "還沒有任務";
 "task.empty.description" = "點擊 + 建立你的第一個任務";
 "task.select.title" = "選擇一個任務";
@@ -73,6 +79,8 @@
 "editor.title.new" = "新增任務";
 "editor.title.edit" = "編輯任務";
 "editor.cancel" = "取消";
+"editor.discard.title" = "要放棄未儲存的更改嗎？";
+"editor.discard" = "放棄更改";
 "editor.save" = "儲存";
 "editor.section.basic" = "基本資訊";
 "editor.name" = "任務名稱";
@@ -166,7 +174,7 @@
 "schedule.run_on_launch.help" = "無論是否有排程計畫，每次 App 啟動都會執行";
 "schedule.trigger_section" = "觸發方式";
 "schedule.manual_only" = "僅手動觸發";
-"schedule.manual_only.help" = "不進入排程，僅在右鍵選單或選單列點擊執行時觸發";
+"schedule.manual_only.help" = "僅在你手動執行時啟動，不會自動排程。";
 "tasklist.section.scheduled" = "自動排程";
 "tasklist.section.manual" = "手動指令稿";
 

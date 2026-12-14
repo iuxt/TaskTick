@@ -2,7 +2,7 @@ import Foundation
 import TaskTickCore
 
 /// The editor's schedule is applied identically when previewing and saving.
-struct TaskScheduleConfiguration {
+struct TaskScheduleConfiguration: Equatable {
     var isManualOnly = false
     var hasDate = true
     var hasTime = true
